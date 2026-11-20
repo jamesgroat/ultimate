@@ -30,6 +30,37 @@ naming the model-only ones (`callers: ['model']`, such as `restart`, `write` and
 Final details are Pi's `CodemodeToolDetails`: `{ calls: [{ id, name, args, status, durationMs?, error? }],
 fullOutputPath? }`, tool calls in call order (globals are not listed).
 
+For independent diagnostics, use `Promise.allSettled` and print each outcome so one rejection does not hide the others:
+
+```js
+const checks = {
+  config: tools.read({ path: 'package.json' }),
+  errors: tools.bash({
+    command: 'grep -c ERROR app.log; rc=$?; [ "$rc" -eq 1 ] && exit 0; exit "$rc"',
+  }),
+}
+const results = await Promise.allSettled(Object.values(checks))
+results.forEach((result, i) => {
+  const check = Object.keys(checks)[i]
+  if (result.status === 'rejected') {
+    text({ check, error: String(result.reason) })
+    return
+  }
+  const value = result.value
+  if (check === 'errors' && value.exitCode !== 0) {
+    text({ check, error: `Command exited with code ${value.exitCode}`, value })
+    return
+  }
+  text({ check, value })
+})
+```
+
+Here only grep's expected no-match status (1) becomes success; genuine errors remain visible. A fulfilled
+`tools.bash` result is not proof of success: inspect its structured `exitCode`, not just promise settlement. Keep dependent
+operations fail-fast with sequential `await` or `Promise.all`; do not collect failures and then continue work that
+requires those calls to succeed.
+
+
 ## Introspection
 
 Only inside codemode. The prompt lists the helpers; their full signatures are here.
