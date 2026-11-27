@@ -1382,7 +1382,9 @@ it.concurrent('keeps a landed branch open while its background command runs and 
   }, context)
   const go = join(f.directory, 'go')
   const command = `until [ -e '${go}' ]; do sleep 0.05; done`
-  await branchRuns(`CALL ${JSON.stringify({ tool: 'bash', args: { command, background: true } })}`)
+  await branchRuns(
+    `CALL ${JSON.stringify({ tool: 'bash', args: { command, background: true, continue: true } })}`,
+  )
   expect(await concludedIds(f)).not.toContain(id)
   await writeFile(go, '')
   await until(async () => (await concludedIds(f)).includes(id))
