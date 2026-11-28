@@ -115,12 +115,14 @@ export function PlaybackBar(props: {
         {step('Previous paragraph', <SkipBack />, () => speech.paragraph(-1))}
         {step('Previous sentence', <ChevronLeft />, () => speech.sentence(-1))}
         <Button
-          aria-label={named(state().playing ? 'Pause speech' : 'Resume speech')}
+          aria-label={named(
+            props.error ? 'Retry speech' : state().playing ? 'Pause speech' : 'Resume speech',
+          )}
           class={rowButton}
           disabled={props.loading}
           onClick={() => props.toggle()}
           size={null}
-          title={state().playing ? 'Pause' : 'Resume'}
+          title={props.error ? 'Retry' : state().playing ? 'Pause' : 'Resume'}
           variant={null}
         >
           <Show when={!props.loading} fallback={<LoaderCircle class="motion-safe:animate-spin" />}>

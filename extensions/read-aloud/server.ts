@@ -8,6 +8,7 @@ import { ConversationsApi } from '../conversations/api.ts'
 import { ReadAloudApi } from './api.ts'
 import { geminiSpeech } from './gemini-voice.ts'
 import { createRealtimeVoice } from './openai-voice.ts'
+import { localSpeech, localSpeechReady, warmLocalSpeech } from './local.ts'
 import { PrepareAction, SpeakAction, SpeechStatusAction } from './refs.ts'
 import type { GeminiVoice, ServerVoice } from './refs.ts'
 import { plainSpeech, sections, words } from './text.shared.ts'
@@ -142,6 +143,15 @@ export const actions = {
   }),
   speak: implementAction(SpeakAction, async (args, { host, signal }) => {
     const { voice: selection, text } = unwrap<{ voice: unknown; text: unknown }>(args)
+    if (selection === 'local') {
+      if (text === undefined) {
+        await warmLocalSpeech(host, signal)
+        return {}
+      }
+      if (typeof text !== 'string' || !text.trim() || text.length > MAX_SPOKEN)
+        throw new Error(`Expected text of at most ${MAX_SPOKEN} characters`)
+      return localSpeech(host, text, signal)
+    }
     const voice = voiceOf(selection)
     const deadline =
       typeof text === 'string' && isGemini(voice)
@@ -159,7 +169,7 @@ export const actions = {
       if (typeof text !== 'string' || !text.trim() || text.length > MAX_SPOKEN)
         throw new Error(`Expected text of at most ${MAX_SPOKEN} characters`)
       const pcm = await speak(host, text, voice, bounded)
-      if (pcm) return { audio: wav(pcm).toString('base64') }
+      if (pcm) return { audio: wav(pcm).toString('base64'), mimeType: 'audio/wav' }
     }
     throw new Error(
       isGemini(voice)
@@ -170,5 +180,6 @@ export const actions = {
   status: implementAction(SpeechStatusAction, async (_args, { host, signal }) => ({
     openai: !!(await openaiSecretOrNonOAuthKey(host, signal)),
     gemini: !!(await geminiKey(host)),
+    local: await localSpeechReady(host, signal),
   })),
 }
