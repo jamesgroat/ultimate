@@ -63,6 +63,8 @@ export type Message = {
   ownerSettled?: true
   /** The questions a reply-expected message to the user asks, answered on its card. */
   questions?: Question[]
+  /** A user clarification, not an answer to the card. */
+  clarifies?: true
   /** A user answer or dismissal that @ultimate settled for the user, not their own click. */
   via?: Via
   /** The Tailscale login of the person whose click sent a user answer or dismissal. */
@@ -119,11 +121,12 @@ export const CallerAction = actionRef<
  * `messageId` for them, from what they said in its chat: `text` is their answer, in their words or the picks read
  * from them, sent to the asker as the user's reply; with `dismiss`, `text` says why it no longer matters and the
  * asker gets a note. The answer records `via`, so the card shows @ultimate settled it. With `dismiss`, it also closes
- * @ultimate's own open request to another project, `text` as the reason. Refused from anyone else.
+ * @ultimate's own open request to another project, `text` as the reason. An already-answered or dismissed user
+ * card returns its actual reply as `{ id, alreadySettled: true, state, answer }` without posting again. Refused from anyone else.
  */
 export const SettleAction = actionRef<
   { messageId: number; text: string; dismiss?: boolean },
-  { id: number }
+  { id: number; alreadySettled?: true; state?: 'answered' | 'dismissed'; answer?: string }
 >('messages', 'settle')
 
 /**
