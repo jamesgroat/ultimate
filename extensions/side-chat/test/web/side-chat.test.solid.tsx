@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => ({
   refuse: new Set<string>(),
   forkable: true,
   statusGate: undefined as Promise<void> | undefined,
+  speechReply: undefined as Promise<Response> | undefined,
 }))
 vi.mock('../../../../web/src/sdk/client.ts', async () => {
   const [{ createStore }, { createApi }, { createUiState }, { createRegistry }, { createReads }] =
@@ -31,6 +32,8 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
   const subscriptions = (harness.server = fakeSubscriptions(harness.sources))
   const fetch = answerReadsWith(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = input as string
+    if (path === '/api/extensions/read-aloud/actions/speak' && harness.speechReply)
+      return harness.speechReply
     const name = /^\/api\/extensions\/side-chat\/actions\/(\w+)$/.exec(path)?.[1]
     if (name === 'status') {
       await harness.statusGate
@@ -98,7 +101,7 @@ import {
   useSpeaking,
 } from '../../dock.solid.tsx'
 import type { TurnView } from '../../dock.solid.tsx'
-import { speech } from '../../../read-aloud/ui.solid.tsx'
+import { speech, splitSentences } from '../../../read-aloud/ui.solid.tsx'
 import { openSideChat, SideChatPanel, SideChatOverlay } from '../../panel.solid.tsx'
 import { SideComposer } from '../../frame.solid.tsx'
 import { PinnedQuestion } from '../../pinned.solid.tsx'
@@ -137,6 +140,7 @@ beforeEach(async ({ onTestFinished }) => {
   harness.refuse.clear()
   harness.forkable = true
   harness.statusGate = undefined
+  harness.speechReply = undefined
   utterances.length = 0
   speech.stop()
   composeIn(undefined)
@@ -425,6 +429,54 @@ it.each(['typed', 'silent talk'] as const)(
     expect(speech.state.get()).toMatchObject({ playing: false, paused: false })
   },
 )
+
+it('shows local speech loading and retry, clearing only its own speech error', async ({
+  onTestFinished,
+}) => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+  const previousVoice = speech.voice()
+  onTestFinished(() => {
+    speech.stop()
+    speech.failure.set(undefined)
+    speech.setVoice(previousVoice)
+    flush()
+    play.mockRestore()
+  })
+  const view = renderSolid(() => (
+    <ExtensionName value="side-chat">
+      <SideChatOverlay />
+    </ExtensionName>
+  ))
+  await root({ sessions: { [ultimate]: { id: fork, startedAt: 1 } } })
+  setSideChatOpen(true)
+  speech.setVoice('local')
+  await settle()
+  const pending = Promise.withResolvers<Response>()
+  harness.speechReply = pending.promise
+  const key = 'local-speech-regression'
+  dock.player.load(key, splitSentences('A cold local voice.', true).sentences, false)
+  dock.player.play(0)
+  await settle()
+  expect(view.textContent).toContain('Loading voice…')
+  pending.resolve(Response.json({ error: 'Kokoro unavailable' }, { status: 500 }))
+  await vi.waitFor(() => expect(view.textContent).toContain('Voice unavailable · Retry'))
+  expect(dock.error()).toContain('Kokoro unavailable')
+  harness.speechReply = new Promise(() => undefined)
+  expect(
+    await agent.act({ steps: [{ ref: 'Retry speech in Side chat', action: 'press' }] }),
+  ).toMatchObject({ ok: true })
+  await settle()
+  expect(dock.error()).toBeUndefined()
+  expect(view.textContent).toContain('Loading voice…')
+  speech.failure.set({ key, message: 'Another speech failure' })
+  flush()
+  dock.setError('A send failed')
+  speech.failure.set(undefined)
+  flush()
+  expect(dock.error()).toBe('A send failed')
+  dock.setError(undefined)
+  speech.stop()
+})
 
 it('X stops the owned playback', async () => {
   renderSolid(() => (
