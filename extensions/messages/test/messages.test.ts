@@ -11,6 +11,8 @@ import {
 } from '../../../test/helpers.ts'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { crc32, deflateSync } from 'node:zlib'
+import { imagesOf } from '../entries.shared.ts'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { machineHostname } from '../../../lib/machine.ts'
@@ -1592,6 +1594,71 @@ const result = (images: object[]) => [
     timestamp: Date.now(),
   },
 ]
+function largePng() {
+  const chunk = (name: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(name), data])
+    const size = Buffer.alloc(4)
+    size.writeUInt32BE(data.length)
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body))
+    return Buffer.concat([size, body, crc])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(768, 0)
+  header.writeUInt32BE(768, 4)
+  header[8] = 8
+  header[9] = 2
+  const pixels = Buffer.alloc(768 * (768 * 3 + 1))
+  let seed = 123456789
+  for (let y = 0; y < 768; y++)
+    for (let x = 1; x <= 768 * 3; x++) {
+      seed ^= seed << 13
+      seed ^= seed >>> 17
+      seed ^= seed << 5
+      pixels[y * (768 * 3 + 1) + x] = seed & 255
+    }
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(pixels)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+it('compresses forwarded images under the encoded byte limit while preserving originals and copies', async () => {
+  const f = await fixture()
+  const original = largePng().toString('base64')
+  expect(Buffer.byteLength(original, 'base64')).toBeLessThan(2 * 1024 * 1024)
+  expect(Buffer.byteLength(original, 'utf8')).toBeGreaterThan(2 * 1024 * 1024)
+  const shot = await f.opened.harness.commit(
+    async (tx) =>
+      (
+        await tx.appendEntry(ROOT_CONVERSATION_ID, {
+          kind: 'test.entry',
+          model: result([{ type: 'image', mimeType: 'image/png', data: original }, png(1)]),
+        } as never)
+      ).id,
+    context,
+  )
+  await f.send(`#${f.recipient.id}`, 'Contact sheet', { images: shot })
+  const message = (await f.log())!.messages[0]
+  expect(message.text).toBe('Contact sheet\n\n(image compressed to fit)')
+  expect(message.images?.count).toBe(2)
+  expect(message.images?.entry).not.toBe(shot)
+  const delivered = imagesIn(await placed(f, f.recipient.id, message.id))
+  expect(delivered).toHaveLength(2)
+  expect(Buffer.byteLength(delivered[0].data, 'utf8')).toBeLessThan(2 * 1024 * 1024)
+  expect(delivered[1]).toEqual(png(1))
+  await f.opened.harness.commit(async (tx) => {
+    expect(imagesOf(await tx.entry(shot))[0].data).toBe(original)
+    expect(imagesOf(await tx.entry(message.images!.entry))).toEqual(delivered)
+  }, context)
+  await until(async () => (await f.log())?.messages[1]?.state === 'delivered')
+  await f.send(`#${f.recipient.id}`, 'Prepared copy', { images: message.images!.entry })
+  const copy = (await f.log())!.messages.find((m) => m.text.startsWith('Prepared copy'))!
+  expect(copy.images).toEqual(message.images)
+})
+
 it("forwards tool-result images by id, not an earlier turn's as latest, and checks every image", async () => {
   const f = await fixture()
   const to = `#${f.recipient.id}`
