@@ -1,6 +1,7 @@
 import type { ConversationId, GenerationHooks, Tx } from '@earendil-works/pi-durable'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { expect, it } from 'vitest'
+import { validateToolArguments } from '@earendil-works/pi-ai/utils/validation'
 import todosExtension, { add, DONE_LIMIT, mark, noteFor, Todos, update } from '../server.ts'
 import type { TodosService } from '../api.ts'
 import { createTestExtensionHost } from '../../../test/helpers.ts'
@@ -59,6 +60,27 @@ it('adds through TodosApi once per key, even after the to-do left the list', asy
   ;(await tx.doc(Todos, 1 as ConversationId)).items = []
   expect(await service!.add({ text: 'Call back', owner: 'user', key: 'mail-42' })).toEqual(first)
   expect(await list(tx)).toEqual([])
+})
+
+it('advertises and enforces the text limit for adding and updating without truncating', async () => {
+  const { tx } = fakeTx()
+  const tool = todosExtension(createTestExtensionHost({ implement: () => {} })).tools![0]
+  const text = 'x'.repeat(300)
+  expect(tool.description).toContain('at most 300 characters')
+  for (const action of ['add', 'update']) {
+    const validate = (value: string) =>
+      validateToolArguments(tool, {
+        type: 'toolCall',
+        id: 'limit',
+        name: 'todo',
+        arguments: { action, text: value, owner: 'user', id: 1 },
+      })
+    expect(validate(text).text).toBe(text)
+    expect(() => validate(`${text}x`)).toThrow(/text/)
+  }
+  expect((await add(tx, text, 'user')).text).toBe(text)
+  await expect(add(tx, `${text}x`, 'user')).rejects.toThrow('text must be at most 300 characters')
+  expect((await list(tx)).map((todo) => todo.text)).toEqual([text])
 })
 
 it('ticks and reopens a to-do, keeping only the newest done ones', async () => {
