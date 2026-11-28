@@ -52,6 +52,7 @@ export interface State {
   shared?: Readonly<Record<string, JsonValue>>
   /** The Tailscale login this page's requests carry through Tailscale Serve; absent on loopback. */
   login?: string
+  localDesktop?: boolean
   system?: SystemInfo
   conversations: readonly ConversationSummary[]
   tasks?: TaskGraph
@@ -686,6 +687,7 @@ export function createStore(options: StoreOptions = {}) {
           const handshake = JSON.parse(raw) as ServerEvents['stream']
           streamId = handshake.id
           if (state.login !== handshake.login) set({ login: handshake.login })
+          set({ localDesktop: handshake.localDesktop })
           abortActiveFlush()
           flushing = false
           flushQueued = false

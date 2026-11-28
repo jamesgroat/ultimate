@@ -211,7 +211,7 @@ export const UI_REVISION = 'ui.rev'
 export const SOURCE_HEADER = 'x-ultimate-source'
 type CommittedUiRevision = number
 export type UiUpdateResponse = { ok: true; rev: CommittedUiRevision }
-type StreamHandshakeBeforeSubscriptions = { id: string; login?: string }
+type StreamHandshakeBeforeSubscriptions = { id: string; login?: string; localDesktop: boolean }
 type HttpStatusOfRefusedOpen = number
 export interface ReadSpec {
   extension: string
