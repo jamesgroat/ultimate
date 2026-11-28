@@ -235,7 +235,13 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
     handoff: PREPARED.handoff,
   })
   expect(seed.questions).toEqual([
-    { text: 'Choose 100?', ref: '#100' },
+    {
+      text: 'Question 100',
+      ref: '#100',
+      questions: [{ text: 'Choose 100?', kind: 'confirm' }],
+      conversation: 1,
+      message: 100,
+    },
     { text: 'Question 103', ref: '#103' },
   ])
   expect(seed.todos).toEqual([{ text: 'Keep this', owner: 'ultimate' }])
@@ -261,14 +267,26 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
   expect((after.memory.memories as typeof seed.memories)['about-daniel'].source).toBe('#123/456')
   expect(after.todos.items.map(({ text, owner }) => ({ text, owner }))).toEqual([
     { text: 'Keep this', owner: 'ultimate' },
-    { text: 'Open question (the-beginning#100): Choose 100?', owner: 'user' },
     { text: 'Open question (the-beginning#103): Question 103', owner: 'user' },
     {
       text: 'Recreate script A1 (Watch it): Watch the build · prompt: Summarise',
       owner: 'ultimate',
     },
   ])
-  expect(after.todos.next).toBe(5)
+  expect(after.todos.next).toBe(4)
+  const cards = (await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages
+  const currentUltimate = (await f.harness.snapshot(Standing, ROOT_CONVERSATION_ID, context))!
+    .ultimate
+  expect(cards).toEqual([
+    expect.objectContaining({
+      from: currentUltimate,
+      to: 'user',
+      reply: true,
+      state: 'delivered',
+      questions: [{ text: 'Choose 100?', kind: 'confirm' }],
+      carried: { chapter: 'the-beginning', message: 100, conversation: 1 },
+    }),
+  ])
   expect(after.seed.applied).toBeGreaterThan(0)
   expect(after.seed.automations).toEqual(['Daily'])
   const chapterEntries = async () => {
@@ -329,6 +347,9 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
   expect(again.seed).toEqual(after.seed)
   expect(again.automations).toEqual(settled.automations)
   expect(await chapterEntries()).toEqual([entry])
+  expect((await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages).toEqual(
+    cards,
+  )
 })
 
 it.each(['on', 'off'] as const)(
