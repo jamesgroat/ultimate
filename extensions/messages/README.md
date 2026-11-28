@@ -52,10 +52,12 @@ Beyond the tests, these paths were seen working in real use:
   own subagent, or a starter's to its branch (the branch's first message included), is answered by the child's next
   final answer as its report (`subagents.report`, or the branch's report below). Messages to and from the user (`ask`,
   answer cards) still carry replies; a `tell` to another project is one-way too.
-- **Images.** `images` forwards images from the sender's conversation: `'latest'` takes the newest entry with images in
-  the current turn and fails when there is none; an entry id names an older one. At most `maxImages`, each at most
-  `maxImageBytes` (`shared/protocol.ts`). `branch` takes `images` for its first message too, and the `subagent` tool
-  uses the same resolution (`lib/images.ts`).
+- **Images.** `images` forwards images from the sender's own conversation: `'latest'` takes the newest entry with
+  images in the current turn (its input, or a tool result such as a screenshot since) and fails when there is none; an
+  entry id names an older one. At most `maxImages`, each at most
+  `maxImageBytes` including base64 encoding. Oversized images are re-encoded or downscaled with Pi's resize helper;
+  the message says “image compressed to fit”. Originals stay untouched; unsupported or unfittable images are refused,
+  never dropped. Prepared copies are stored once as attachment-only entries. `branch` uses the same path for its first message.
 
 ### Notes, reports and routing
 
