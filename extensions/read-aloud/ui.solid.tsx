@@ -9,9 +9,10 @@
  * `play(index)`, `sentence(step)`, `paragraph(step)`; `state` (a cell: `key`, `index`, `charIndex`, `playing`,
  * `paused`, `blocked`, `streaming`) and `items()`; `idle()` resolves once it is done or another source took over. A source may
  * pass `hold` to `load`: while it returns true, a sentence that would start waits paused for that source's `resume`. `voice`, `openaiVoice`, `rate` and their setters are the shared Speech setting;
- * `openaiOn` says whether the player uses OpenAI; `setKeyed` records whether the OpenAI voice has a key;
- * `warm()` opens its connection early; `failure` holds the last
- * error with the key it stopped.
+ * `openaiOn` and `localOn` identify the selected engine; Local never falls back. `setKeyed` records OpenAI key availability;
+ * `setLocal` records Kokoro configuration (not worker readiness). `loadingVoice` reports audio loading and `warming` model warm-up.
+ * `warm()` prepares the selected server voice; `failure` holds the last error and its key. Local failure pauses the sentence;
+ * `resume()` clears the error and retries it.
  */
 export { speech } from './voice.solid.tsx'
 /** What to show while `state().blocked`: the browser refused to play sound before a tap; the player waits paused for `resume` or `toggle`. */

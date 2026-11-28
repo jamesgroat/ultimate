@@ -201,6 +201,7 @@ export function fetchedVoice(options: {
   load: (text: string, signal: AbortSignal) => Promise<string>
   audio: AudioLike
   failed: (error: unknown) => void
+  waiting?: (on: boolean) => void
 }): SpeechEngine {
   const { audio } = options
   const fetched = new Map<string, { controller: AbortController; parts: Promise<string>[] }>()
@@ -229,6 +230,7 @@ export function fetchedVoice(options: {
     known.controller.abort()
   }
   const halt = () => {
+    options.waiting?.(false)
     turn++
     if (clipEvents.ended) audio.pause()
     clipEvents = {}
@@ -254,11 +256,13 @@ export function fetchedVoice(options: {
   async function play(text: string, rate: number, events: SpeechEvents, mine: number) {
     const parts = request(text)
     const first = clauses(text)[0]
+    options.waiting?.(true)
     try {
       for (const [at, part] of parts.entries()) {
         const src = await part
         if (mine !== turn) return
         await clip(src, rate, () => {
+          if (mine === turn) options.waiting?.(false)
           if (at === 0 && mine === turn)
             events.start(((audio.duration / rate) * text.length) / first.length)
         })
@@ -267,6 +271,7 @@ export function fetchedVoice(options: {
       if (fetched.get(text)?.parts === parts) fetched.delete(text)
       events.end()
     } catch (error) {
+      if (mine === turn) options.waiting?.(false)
       if (mine === turn && isBlocked(error)) return events.blocked()
       if (fetched.get(text)?.parts === parts) drop(text)
       if (mine !== turn) return

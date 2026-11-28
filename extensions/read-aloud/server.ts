@@ -6,6 +6,7 @@ import { openaiSecretOrNonOAuthKey } from '../../lib/openai.ts'
 import { ConversationsApi } from '../conversations/api.ts'
 import { ReadAloudApi } from './api.ts'
 import { createRealtimeVoice } from './openai-voice.ts'
+import { localSpeech, localSpeechReady, warmLocalSpeech } from './local.ts'
 import { PrepareAction, SpeakAction, SpeechStatusAction } from './refs.ts'
 import type { OpenAiVoice } from './refs.ts'
 import { plainSpeech, sections, words } from './text.shared.ts'
@@ -128,6 +129,15 @@ export const actions = {
   }),
   speak: implementAction(SpeakAction, async (args, { host, signal }) => {
     const { voice: selection, text } = unwrap<{ voice: unknown; text: unknown }>(args)
+    if (selection === 'local') {
+      if (text === undefined) {
+        await warmLocalSpeech(host, signal)
+        return {}
+      }
+      if (typeof text !== 'string' || !text.trim() || text.length > MAX_SPOKEN)
+        throw new Error(`Expected text of at most ${MAX_SPOKEN} characters`)
+      return localSpeech(host, text, signal)
+    }
     const voice = voiceOf(selection)
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(SPEAK_TIMEOUT_MS)])
     if (text === undefined) {
@@ -140,11 +150,12 @@ export const actions = {
       if (typeof text !== 'string' || !text.trim() || text.length > MAX_SPOKEN)
         throw new Error(`Expected text of at most ${MAX_SPOKEN} characters`)
       const pcm = await speak(host, text, voice, bounded)
-      if (pcm) return { audio: wav(pcm).toString('base64') }
+      if (pcm) return { audio: wav(pcm).toString('base64'), mimeType: 'audio/wav' }
     }
     throw new Error('OpenAI voice needs OPENAI_API_KEY in ⌘K → Secrets')
   }),
   status: implementAction(SpeechStatusAction, async (_args, { host, signal }) => ({
     openai: !!(await openaiSecretOrNonOAuthKey(host, signal)),
+    local: await localSpeechReady(host, signal),
   })),
 }

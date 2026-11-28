@@ -43,10 +43,7 @@ speech.state.subscribe(() => {
   if (source && (now.key !== source.key || stopped)) source.preparing.abort()
   changed()
 })
-speech.failure.subscribe(() => {
-  if (source && speech.failure.get()?.key === source.key) source.preparing.abort()
-  changed()
-})
+speech.failure.subscribe(changed)
 
 export const subscribe = (listener: () => void) => {
   listeners.add(listener)
@@ -135,7 +132,8 @@ export function pause() {
 export function resume() {
   const reading = current()
   if (!reading || !source) return
-  if (reading.error) read(source.conversation, source.entry, source.text)
+  if (reading.error && !speech.state.get().paused)
+    read(source.conversation, source.entry, source.text)
   else speech.resume()
 }
 
