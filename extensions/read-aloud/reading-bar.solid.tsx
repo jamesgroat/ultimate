@@ -3,7 +3,7 @@ import { useExternal } from '@/sdk/solid'
 import { PlaybackBar } from './bar.solid.tsx'
 import * as player from './player.solid.tsx'
 import type { Reading } from './player.solid.tsx'
-import { BLOCKED } from './voice.solid.tsx'
+import { BLOCKED, speech } from './voice.solid.tsx'
 
 type Controls = { pause: () => void; resume: () => void; stop: () => void }
 
@@ -17,19 +17,21 @@ export function ReadingBar(props: {
   return (
     <PlaybackBar
       error={props.reading.error}
-      loading={props.reading.status === 'loading'}
+      loading={props.reading.status === 'loading' || speech.loadingVoice()}
       name={props.name}
       onShow={props.onShow}
       status={
         props.reading.blocked
           ? BLOCKED
           : props.reading.error
-            ? 'Could not read'
+            ? 'Voice unavailable · Retry'
             : props.reading.status === 'loading'
               ? 'Preparing'
               : props.reading.status === 'paused'
                 ? 'Paused'
-                : 'Reading'
+                : speech.loadingVoice() || speech.warming()
+                  ? 'Loading voice…'
+                  : 'Reading'
       }
       stop={props.player.stop}
       toggle={() => (playing() ? props.player.pause() : props.player.resume())}

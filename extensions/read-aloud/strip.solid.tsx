@@ -39,6 +39,7 @@ export function readingStrip(player: Player) {
         if (!known) return
         speech.setKeyed(known.openai)
         speech.setGeminiKeyed(known.gemini)
+        speech.setLocal(known.local)
       },
     )
     const [revealing, setRevealing] = createSignal<{

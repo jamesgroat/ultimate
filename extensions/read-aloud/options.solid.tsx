@@ -39,6 +39,10 @@ export function SpeechOptions(props: { name: string }) {
   const keyed = () => speech.keyed() === true
   const geminiKeyed = () => speech.geminiKeyed() === true
   const voiceNote = () => {
+    if (speech.localOn())
+      return speech.local()
+        ? 'Configured Kokoro voice'
+        : 'Local needs Kokoro selected in Speak voice settings'
     const missing = [
       speech.keyed() === false && 'OPENAI_API_KEY',
       speech.geminiKeyed() === false && 'GEMINI_API_KEY',
@@ -59,6 +63,7 @@ export function SpeechOptions(props: { name: string }) {
             aria-label={named('Speech voice')}
             bind={[() => speech.provider() ?? 'system', speech.setVoice]}
           >
+            <SegmentedControlItem value="local">Local</SegmentedControlItem>
             <SegmentedControlItem disabled={!speech.voiced()} value="system">
               System
             </SegmentedControlItem>
