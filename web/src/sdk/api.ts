@@ -220,6 +220,7 @@ export function createApi(store: Store, options: { fetch?: typeof fetch } = {}) 
     createConversation: (create: CreateConversationRequest = {}) =>
       post<CreateConversationResponse>('/api/conversations', create),
     restart: () => post<unknown>('/api/restart'),
+    openExternal: (url: string) => post<unknown>('/api/open-external', { url }),
 
     action: async <Args, Result>(
       ref: ActionRef<Args, Result>,
