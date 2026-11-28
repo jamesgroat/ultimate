@@ -44,6 +44,7 @@ import {
   useDocOf,
   useEvent,
   useExtensionUiState,
+  useExternal,
   usePanels,
   useSurface,
   useUiState,
@@ -154,6 +155,8 @@ function Settings() {
 }
 
 function PlaybackStrip() {
+  const failure = useExternal(speech.failure.get, speech.failure.subscribe)
+  const speechError = () => (failure()?.key === playerState().key ? failure()?.message : undefined)
   return (
     <Show
       when={playerState().playing || playerState().paused}
@@ -161,8 +164,18 @@ function PlaybackStrip() {
     >
       <PlaybackBar
         name="Side chat"
+        error={speechError()}
+        loading={speech.loadingVoice()}
         status={
-          playerState().blocked ? SOUND_BLOCKED : playerState().paused ? 'Paused' : 'Speaking'
+          playerState().blocked
+            ? SOUND_BLOCKED
+            : speechError()
+              ? 'Voice unavailable · Retry'
+              : speech.loadingVoice() || speech.warming()
+                ? 'Loading voice…'
+                : playerState().paused
+                  ? 'Paused'
+                  : 'Speaking'
         }
         toggle={() => speech.toggle()}
       />
