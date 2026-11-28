@@ -33,7 +33,7 @@ import { arr, bool, lit, num, obj, opt, str, union } from '@earendil-works/pi-sc
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { implementAction } from '../../lib/actions.ts'
 import { defineEffect } from '../../lib/effect.ts'
-import { transcribe as transcribeAudio, transcriber } from '../../lib/transcribe.ts'
+import { localTranscript, localTranscriptionStatus } from './local.ts'
 import { imagesOf, isInput } from '../../lib/entries.shared.ts'
 import { offsetEntryId, parseConversationId } from '../../lib/ids.shared.ts'
 import { answerable, openQuestion as isOpenQuestion } from '../../lib/message-state.shared.ts'
@@ -212,12 +212,8 @@ const transcribeEffect = (host: ExtensionHost) =>
   defineEffect<{ session: ConversationId; audio: string }, string>(
     'side-chat.transcribe',
     async ({ session, audio }, { signal }) => {
-      const { data, mimeType } = await readRecording(host, session, audio)
-      const heard = await transcribeAudio(
-        host,
-        new Blob([Buffer.from(data, 'base64')], { type: mimeType }),
-        signal,
-      )
+      const recording = await readRecording(host, session, audio)
+      const heard = await localTranscript(host, recording, signal)
       if (!heard) await dropSilentTurn(host, session, audio)
       return heard
     },
@@ -680,7 +676,7 @@ const unwrap = <T extends object>(args: unknown) =>
   (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Partial<T>
 
 export const actions = {
-  status: implementAction(StatusAction, async (args, { host }) => {
+  status: implementAction(StatusAction, async (args, { host, signal }) => {
     const of = await sourceOf(host, args)
     const forkable =
       of !== undefined &&
@@ -715,8 +711,8 @@ export const actions = {
     const fix = removed
       ? 'Pick another family in the prompt box below.'
       : 'Log in to its provider, or pick another family in the prompt box below.'
-    const using = await transcriber(host)
-    const transcribes = !!using
+    const local = await localTranscriptionStatus(host, signal)
+    const transcribes = local.ready
     return {
       forkable,
       model: name,
@@ -734,15 +730,16 @@ export const actions = {
                 : `${label}: reads the transcript`,
             }
           : { ready: false, detail: problem, fix },
-        transcription: using
+        transcription: local.ready
           ? {
               ready: true,
-              detail: `${'local' in using ? 'Local' : 'OpenAI'} transcription: your words show as text and reach any model`,
+              detail: 'Local transcription: your words show as text and reach any model',
             }
           : {
               ready: false,
-              detail: 'OpenAI transcription is missing',
-              fix: 'Required: add OPENAI_API_KEY in ⌘K → Secrets.',
+              detail: 'Local transcription is unavailable',
+              fix:
+                local.hint ?? 'Check the speak local transcription setup and ffmpeg installation.',
             },
       },
     }

@@ -17,7 +17,7 @@ const OPENAI_TIMEOUT_MS = 65_000
 
 type Host = Pick<ExtensionHost, 'userHome' | 'modelRuntime'>
 
-async function localCommand(userHome: string) {
+export async function localCommand(userHome: string) {
   const dictation = (await readSettings(userSettingsPath(userHome))).dictation
   const command =
     dictation && typeof dictation === 'object' && !Array.isArray(dictation)
