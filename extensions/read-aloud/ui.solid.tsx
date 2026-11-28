@@ -12,6 +12,9 @@
  * `provider()` says which server voice the player uses (`openai`, `gemini`, or undefined for the system voice) and `serverVoice()` the voice to ask the server for (also while key status is still unknown);
  * `setKeyed` and `setGeminiKeyed` record whether each provider has a key; `warm()` opens the OpenAI connection early; `failure` holds the last
  * error with the key it stopped.
+ * `setLocal` records Kokoro configuration (not worker readiness). `loadingVoice` reports audio loading and `warming` model warm-up.
+ * `warm()` prepares the selected server voice; `failure` holds the last error and its key. Local failure pauses the sentence;
+ * `resume()` clears the error and retries it.
  */
 export { speech } from './voice.solid.tsx'
 /** What to show while `state().blocked`: the browser refused to play sound before a tap; the player waits paused for `resume` or `toggle`. */
