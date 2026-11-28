@@ -33,6 +33,7 @@ function fakeVoice(options: { refuse?: () => Error | undefined; slots?: number }
     addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
   }
   const failures: unknown[] = []
+  const waiting: boolean[] = []
   const engine = fetchedVoice({
     load: (text, signal) =>
       new Promise((resolve, reject) => {
@@ -41,6 +42,7 @@ function fakeVoice(options: { refuse?: () => Error | undefined; slots?: number }
       }),
     audio,
     slots: options.slots,
+    waiting: (on) => waiting.push(on),
     failed: (error) => {
       failures.push(error)
       player.stop()
@@ -58,7 +60,7 @@ function fakeVoice(options: { refuse?: () => Error | undefined; slots?: number }
     selected = to
     player.switched()
   }
-  return { player, engine, requests, request, audio, failures, select, spoken }
+  return { player, engine, requests, request, audio, failures, select, spoken, waiting }
 }
 
 const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve))
@@ -97,7 +99,7 @@ it('reads a streaming reply sentence by sentence, fetching the next one while th
 })
 
 it('a long sentence starts with its first clause while the rest is still being read', async () => {
-  const { player, requests, request, audio } = fakeVoice()
+  const { player, requests, request, audio, waiting } = fakeVoice()
   const long =
     'Your starter is ready when it doubles within a few hours of feeding, smells pleasantly tangy and shows bubbles all through the jar. '
   player.load('turn', splitReply([{ text: long, final: true }]).sentences, false)
@@ -114,11 +116,15 @@ it('a long sentence starts with its first clause while the rest is still being r
     'Your starter is ready when it doubles within a few hours of feeding,',
     ' smells pleasantly tangy and shows bubbles all through the jar.',
   ])
-  request(' smells pleasantly tangy and shows bubbles all through the jar.').resolve('data:rest')
+  expect(waiting.at(-1)).toBe(false)
   audio.end()
+  await flush()
+  expect(waiting.at(-1)).toBe(true)
+  request(' smells pleasantly tangy and shows bubbles all through the jar.').resolve('data:rest')
   await flush()
   await flush()
   expect(audio.played.map(([src]) => src)).toEqual(['data:first', 'data:rest'])
+  expect(waiting.at(-1)).toBe(false)
   expect(player.state.get()).toMatchObject({ index: 0, playing: true })
   audio.end()
   await flush()
