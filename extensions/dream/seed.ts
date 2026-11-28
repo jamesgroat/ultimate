@@ -80,21 +80,14 @@ export async function openQuestions(tx: Tx): Promise<Seed['questions']> {
       ref: `#${message.id}`,
       ...(typeof message.from === 'number' ? { from: message.from } : {}),
     }
-    if (message.questions?.length)
-      for (const { text, options } of message.questions)
-        questions.push({
-          text,
-          ...asked,
-          ...(options?.length
-            ? {
-                options: options.map(({ label, key, recommended }) => ({
-                  label,
-                  ...(key ? { key } : {}),
-                  ...(recommended ? { recommended } : {}),
-                })),
-              }
-            : {}),
-        })
+    if (message.questions?.length && typeof message.from === 'number')
+      questions.push({
+        text: message.text,
+        ...asked,
+        questions: message.questions,
+        conversation: message.from,
+        message: message.id,
+      })
     else questions.push({ text: message.text, ...asked })
   }
   return questions
@@ -247,6 +240,7 @@ function chapterText(host: ExtensionHost, seed: Seed) {
     `Carried: ${Object.entries(seed.counts)
       .map(([kind, count]) => `${count} ${kind}`)
       .join(', ')}.`,
+    'Typed open cards were reasked in your name with carried chapter/message/conversation provenance. Their answers reach you; read the source chapter for context when needed.',
     '',
     `Before falling asleep, you wrote this handover to yourself (#${seed.continues.conversation} in ${from.name}):`,
     '<handoff>',
@@ -284,10 +278,12 @@ export async function applySeed(host: ExtensionHost) {
       if (todos) {
         const carried: Seed['todos'] = [
           ...seed.todos,
-          ...seed.questions.map(({ ref, text, options }) => ({
-            owner: 'user' as const,
-            text: `Open question (${seed.from.name}${ref}): ${text}${options ? ` · options: ${optionsText(options)}` : ''}`,
-          })),
+          ...seed.questions
+            .filter((item) => !item.questions?.length)
+            .map(({ ref, text, options }) => ({
+              owner: 'user' as const,
+              text: `Open question (${seed.from.name}${ref}): ${text}${options ? ` · options: ${optionsText(options)}` : ''}`,
+            })),
           ...seed.scripts
             .filter((item) => item.scope !== 'project')
             .map(({ id, name, ask, prompt, agent }) => ({
@@ -302,6 +298,27 @@ export async function applySeed(host: ExtensionHost) {
             })),
         ]
         for (const item of carried) await todos.addCarried(tx, item)
+      }
+      const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
+      for (const item of seed.questions) {
+        if (!item.questions?.length) continue
+        if (item.conversation === undefined || item.message === undefined)
+          throw new Error('Carried card has no source conversation or message')
+        log.messages.push({
+          id: log.next++,
+          from: ultimate.id,
+          to: 'user',
+          text: item.text,
+          at: Date.now(),
+          reply: true,
+          state: 'delivered',
+          questions: item.questions,
+          carried: {
+            chapter: seed.from.name,
+            message: item.message,
+            conversation: item.conversation,
+          },
+        })
       }
       await ultimate.admit(tx, {
         type: 'input',
