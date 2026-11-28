@@ -1,9 +1,11 @@
 export function localHostname(hostname: string) {
+  hostname = hostname.replace(/\.$/, '')
   return (
     hostname === 'localhost' ||
     hostname.endsWith('.localhost') ||
     hostname === '[::1]' ||
-    hostname.startsWith('127.')
+    /^127\.\d+\.\d+\.\d+$/.test(hostname) ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]+\]$/.test(hostname)
   )
 }
 

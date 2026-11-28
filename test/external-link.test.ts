@@ -13,6 +13,8 @@ it('accepts external HTTP(S) links and rejects local links and other schemes', (
     'http://ultimate.localhost:4747',
     'http://127.1',
     'http://[::1]',
+    'http://[::ffff:127.0.0.1]:4747',
+    'http://localhost.:4747',
     'https://user:pass@example.com',
   ])
     expect(() => externalUrl(value)).toThrow(/URL/)

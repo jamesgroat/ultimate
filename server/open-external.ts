@@ -9,8 +9,10 @@ export async function openExternal(value: unknown) {
   const child = spawn(command, [url], { detached: true, stdio: 'ignore' })
   await new Promise<void>((resolve, reject) => {
     child.once('error', reject)
-    child.once('spawn', resolve)
+    child.once('exit', (code, signal) => {
+      if (code === 0) resolve()
+      else reject(new Error(`Default browser launcher failed: ${signal ?? code}`))
+    })
   })
-  child.unref()
   console.info('Opened external link with default browser:', new URL(url).hostname)
 }
