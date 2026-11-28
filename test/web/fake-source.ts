@@ -23,7 +23,7 @@ export class FakeSource extends EventTarget implements EventSourceLike {
     this.readyState = 1
     this.dispatchEvent(new Event('open'))
     this.id = `stream-${++streams}`
-    this.send('stream', { id: this.id })
+    this.send('stream', { id: this.id, localDesktop: false })
   }
   /** A dropped connection the browser retries (`closed: false`), or one the server refused. */
   drop(closed = false) {

@@ -1,8 +1,8 @@
-import { externalUrl, localHostname } from '../../../shared/external-link.ts'
-import { api } from './client.ts'
+import { externalUrl } from '../../../shared/external-link.ts'
+import { api, store } from './client.ts'
 
 export function usesHostBrowser() {
-  return localHostname(location.hostname) && window.matchMedia('(display-mode: standalone)').matches
+  return !!store.getState().localDesktop && window.matchMedia('(display-mode: standalone)').matches
 }
 
 /** Opens external links in the local app window's default browser. Remote PWAs stay on their own device, never the server's desktop. */

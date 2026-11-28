@@ -1,5 +1,31 @@
 import { expect, it } from 'vitest'
-import { admit, deviceOf, loopbackAuthority, loopbackOrigin } from '../server/request-security.ts'
+import {
+  admit,
+  deviceOf,
+  localDesktop,
+  loopbackAuthority,
+  loopbackOrigin,
+} from '../server/request-security.ts'
+
+it('recognizes this machine through its registered Tailscale proxy, not other devices', () => {
+  const rules = new Set([
+    {
+      origin: 'https://desktop.example:4799',
+      localAddresses: ['100.64.0.10'],
+      verify: () => ({ login: 'user@example.com' }),
+    },
+  ])
+  const headers = {
+    host: 'desktop.example:4799',
+    'tailscale-user-login': 'user@example.com',
+    'x-forwarded-for': '100.64.0.10',
+  }
+  expect(localDesktop({ host: 'localhost:4799' }, '4799', rules)).toBe(true)
+  expect(localDesktop(headers, '4799', rules)).toBe(true)
+  expect(localDesktop({ ...headers, 'x-forwarded-for': '100.64.0.11' }, '4799', rules)).toBe(false)
+  expect(localDesktop({ ...headers, 'x-forwarded-for': '' }, '4799', rules)).toBe(false)
+  expect(localDesktop({ ...headers, host: 'localhost:4799' }, '4799', rules)).toBe(false)
+})
 
 it.each(['127.0.0.1', 'localhost', '[::1]', 'ultimate.localhost', 'preview.ultimate.localhost'])(
   'admits direct loopback host and origin %s on the listening port',

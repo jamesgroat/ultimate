@@ -44,7 +44,7 @@ import { clampThinkingLevel, getSupportedThinkingLevels } from '@earendil-works/
 import { Metadata } from './metadata.ts'
 import { EVENT_LOG_LABEL, emit, uiChange } from './events.ts'
 import { ChangedEvent, UserInputEvent } from '../shared/events.ts'
-import { admit, deviceOf, sourceOf, loopbackAuthority, proxied } from './request-security.ts'
+import { admit, deviceOf, sourceOf, localDesktop } from './request-security.ts'
 import { openExternal } from './open-external.ts'
 import { externalUrl } from '../shared/external-link.ts'
 import type { Access } from './request-security.ts'
@@ -427,7 +427,14 @@ export async function createApi(
     connections.set(id, connection)
     pageConnected()
     const { send } = sse
-    send('stream', { id })
+    send('stream', {
+      id,
+      localDesktop: localDesktop(
+        request.headers,
+        new URL(system.current().process.url).port || '80',
+        access.rules,
+      ),
+    })
     send('system', system.current())
     send('conversations', summaries)
     send('ui', { value: ui!.value })
@@ -795,10 +802,10 @@ export async function createApi(
         if (url.pathname === '/api/open-external') {
           if (
             sourceOf(request.headers).source !== 'person' ||
-            proxied(request.headers) ||
-            !loopbackAuthority(
-              request.headers.host,
+            !localDesktop(
+              request.headers,
               new URL(system.current().process.url).port || '80',
+              access.rules,
             )
           )
             throw new HttpError(403, 'External links require a local user')
