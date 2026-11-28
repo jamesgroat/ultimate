@@ -147,12 +147,17 @@ delivered inputs). `Message` is in `api.ts`: `from` and `to` are a conversation 
 
 ## Actions and service
 
-- `addresses` → `{ agents, conversations }`: residents with an id once created, and up to 50 recent top-level
-  conversations.
-- `settle { messageId, text, dismiss? }`: from @ultimate's conversation, answers the user's open question for them from
-  what they said there (the card reads "@ultimate answered for you"), or with `dismiss` closes it, with `text` as the
-  reason.
 - `caller { conversation, call }` → `{ entry? }`: the entry of a nested call's codemode script.
+- `remoteProgress({ project }) → { reachable, progress? }`: polls the project's `status/status` action with a short
+  timeout. Progress is `{ label, index, total }` when provided. Unreachable or current-project targets return
+  `reachable: false`.
+- `addresses({}) → { agents, conversations }`: resident names and descriptions, with an id once created, and up to 50
+  recent top-level conversation summaries.
+- `settle({ messageId, text, dismiss? }) → { id }`: from @ultimate's conversation or its side chat, settles the user's
+  open question for them from what they said there. `text` is their answer (with `dismiss`, why it no longer matters);
+  the reply records `via`, so the card reads "@ultimate answered for you". An already-answered or dismissed user
+  card returns `{ id, alreadySettled: true, state, answer }` with its actual reply, excluding clarifications,
+  without posting again. Refused for other callers.
 
 Browser points (`points.web.ts`): `messages.answers` and `messages.extras` (additions under a message card),
 `messages.external-speaker` (names the speaker of an entry from an external harness) and `messages.wait-timers`.

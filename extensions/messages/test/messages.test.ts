@@ -58,6 +58,52 @@ import { concludedIn, concludedOnceIn } from '../../conversations/projection.ts'
 import { Concluded } from '../../conversations/api.ts'
 import { UiState } from '../../../shared/ui-state.ts'
 
+it.each(['answer', 'dismiss'] as const)(
+  'retrieves an already-settled card %s without posting or returning a clarification',
+  async (closing) => {
+    const f = await fixture()
+    const settle = (messageId: number, text: string, dismiss = false) =>
+      actions.settle(
+        { messageId, text, dismiss },
+        { ...f.action(), conversationId: ROOT_CONVERSATION_ID },
+      )
+    const card = await sendMessage(
+      f.host,
+      f.recipient.id,
+      { to: 'user', text: 'Ship it?', questions: [{ text: 'Ship it?', kind: 'confirm' }] },
+      context,
+    )
+    await f.opened.harness.commit(async (tx) => {
+      const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
+      log.messages.push({
+        id: log.next++,
+        from: 'user',
+        to: f.recipient.id,
+        re: card,
+        text: 'Why now?',
+        clarifies: true,
+        state: 'delivered',
+        reply: false,
+        at: Date.now(),
+      })
+    }, context)
+    const reply =
+      closing === 'answer'
+        ? await f.service().answer(card, 'Yes, ship it', context)
+        : (await settle(card, 'No longer needed', true)).id
+    await f.opened.harness.waitForIdle(context)
+    const before = (await f.log())!.messages
+    expect(await settle(card, 'Stale answer')).toEqual({
+      id: reply,
+      alreadySettled: true,
+      state: closing === 'answer' ? 'answered' : 'dismissed',
+      answer: before.find((m) => m.id === reply)!.text,
+    })
+    expect((await f.log())!.messages).toHaveLength(before.length)
+    await expect(settle(9999, 'Yes')).rejects.toThrow('Unknown message 9999')
+  },
+)
+
 const homes: string[] = []
 const hosts: OpenHost[] = []
 afterEach(async () => {
