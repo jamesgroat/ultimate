@@ -67,7 +67,20 @@ type CardProps = {
 export function MessageQuestions(props: CardProps) {
   return (
     <Show when={waitsOnUser(props.message) && props.message.id} keyed>
-      {(id) => <AnswerCard {...props} id={id} />}
+      {(id) => (
+        <>
+          <Show when={props.message.carried}>
+            {(source) => (
+              <p class="px-3 py-2 text-xs text-muted-foreground">
+                Carried from {source().chapter}, message #{source().message}, conversation #
+                {source().conversation}. Answers go to Ultimate. The original side chat and replay
+                are unavailable here.
+              </p>
+            )}
+          </Show>
+          <AnswerCard {...props} id={id} />
+        </>
+      )}
     </Show>
   )
 }

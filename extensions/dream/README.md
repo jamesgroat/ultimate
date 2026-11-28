@@ -90,7 +90,9 @@ chapter. Schedules without a prompt become recreation to-dos. To-dos are read an
 `TodosApi`: without it the seed still applies and wakes @ultimate, but no to-dos are read or added.
 
 On open, dream applies a chapter's seed in one commit with `dream.seed.applied` on conversation 1: memories keep
-their sources, to-dos get fresh ids, questions become user-owned to-dos naming the old chapter and message id, and the
+their sources, to-dos get fresh ids, and typed open cards are reasked by the new chapter's Ultimate with
+`carried { chapter, message, conversation }` provenance. Their answers go to that Ultimate; the old side chat and
+replay remain unavailable here. Untyped questions still become user-owned to-dos naming the old chapter and message id, and the
 same commit wakes @ultimate with one `dream.chapter` input (the morning card). Its text names the old
 chapter's read APIs, the three learned lines, the carried counts and the handover, and tells @ultimate to continue
 that work. Reopening does not reapply those documents.

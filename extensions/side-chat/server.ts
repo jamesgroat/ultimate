@@ -447,6 +447,10 @@ async function openOnQuestion(host: ExtensionHost, messageId: number) {
       const message = await questionMessage(tx, messageId)
       if (!message) throw new Error(`No message ${messageId}`)
       if (!isOpenQuestion(message)) throw new Error(`Message ${messageId} no longer waits on you`)
+      if (message.carried)
+        throw new Error(
+          'This card was carried from an earlier chapter; its original side chat is unavailable',
+        )
       if (typeof message.from !== 'number' || message.call === undefined)
         throw new Error(`Message ${messageId} has no conversation to fork`)
       const source = message.from
