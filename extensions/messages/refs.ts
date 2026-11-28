@@ -60,6 +60,8 @@ export type Message = {
   remote?: Remote
   /** The questions a reply-expected message to the user asks, answered on its card. */
   questions?: Question[]
+  /** The original typed card in an earlier chapter; replies go to the current sender. */
+  carried?: { chapter: string; message: number; conversation: ConversationId }
   /** A user clarification, not an answer to the card. */
   clarifies?: true
   /** A user answer or dismissal that @ultimate settled for the user, not their own click. */

@@ -61,7 +61,7 @@ export function TalkItThrough(props: { message: QuestionMessage }) {
     }
   }
   return (
-    <Show when={asker()}>
+    <Show when={asker() && !props.message.carried}>
       <Button
         aria-label={`Talk through question #${props.message.id}`}
         class="text-muted-foreground"

@@ -279,6 +279,29 @@ it('two sources keep independent forks and last summaries; X preserves only its 
   )
 })
 
+it('refuses to fork the current chapter for a carried card', async () => {
+  const f = await fixture()
+  const messageId = await f.server.harness.commit(async (tx) => {
+    const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
+    const id = log.next++
+    log.messages.push({
+      id,
+      from: ROOT_CONVERSATION_ID,
+      to: 'user',
+      text: 'Ship?',
+      at: 0,
+      reply: true,
+      state: 'delivered',
+      call: 'coincident-call',
+      questions: [{ text: 'Ship?', kind: 'confirm' }],
+      carried: { chapter: 'earlier', message: 9, conversation: ROOT_CONVERSATION_ID },
+    })
+    return id
+  }, context)
+  const reply = await f.action('question', { message: messageId })
+  expect(reply.data.error).toContain('original side chat is unavailable')
+})
+
 it('Talk it through forks the asker at the card, drafts without sending, then summarizes, answers once and concludes', async () => {
   const f = await fixture()
   const asker = await secondSource(f, 'The asker')

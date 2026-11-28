@@ -274,15 +274,19 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
     handoff: PREPARED.handoff,
   })
   expect(seed.questions).toEqual([
-    { text: 'Choose 100?', ref: '#100', from: 1 },
     {
-      text: 'Which 100?',
+      text: 'Question 100',
       ref: '#100',
       from: 1,
-      options: [
-        { key: 'a', label: 'Keep' },
-        { key: 'b', label: 'Drop', recommended: true },
+      questions: [
+        { text: 'Choose 100?', kind: 'confirm' },
+        { text: 'Which 100?', kind: 'choice', options: [
+          { key: 'a', label: 'Keep' },
+          { key: 'b', label: 'Drop', recommended: true },
+        ] },
       ],
+      conversation: 1,
+      message: 100,
     },
     { text: 'Question 103', ref: '#103', from: 1 },
   ])
@@ -309,18 +313,26 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
   expect((after.memory.memories as typeof seed.memories)['about-daniel'].source).toBe('#123/456')
   expect(after.todos.items.map(({ text, owner }) => ({ text, owner }))).toEqual([
     { text: 'Keep this', owner: 'ultimate' },
-    { text: 'Open question (the-beginning#100): Choose 100?', owner: 'user' },
-    {
-      text: 'Open question (the-beginning#100): Which 100? · options: a) Keep; b) Drop (recommended)',
-      owner: 'user',
-    },
     { text: 'Open question (the-beginning#103): Question 103', owner: 'user' },
     {
       text: `Recreate script A1 (Watch it): Watch the build · prompt: Summarise · tested run file and state: ${join(f.home, '.ultimate/automations', basename(f.home), 'A1')}/run and state/`,
       owner: 'ultimate',
     },
   ])
-  expect(after.todos.next).toBe(6)
+  expect(after.todos.next).toBe(4)
+  const cards = (await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages
+  const currentUltimate = (await f.harness.snapshot(Standing, ROOT_CONVERSATION_ID, context))!
+    .ultimate
+  expect(cards).toEqual([
+    expect.objectContaining({
+      from: currentUltimate,
+      to: 'user',
+      reply: true,
+      state: 'delivered',
+      questions: seed.questions[0].questions,
+      carried: { chapter: 'the-beginning', message: 100, conversation: 1 },
+    }),
+  ])
   expect(after.seed.applied).toBeGreaterThan(0)
   expect(after.seed.automations).toEqual(['Daily'])
   const chapterEntries = async () => {
@@ -385,6 +397,9 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
   expect(again.seed).toEqual(after.seed)
   expect(again.automations).toEqual(settled.automations)
   expect(await chapterEntries()).toEqual([entry])
+  expect((await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages).toEqual(
+    cards,
+  )
 })
 
 it.each(['on', 'off'] as const)(

@@ -1,6 +1,6 @@
 import type { ConversationId } from '@earendil-works/pi-durable'
 import { answerable, openQuestion } from '../../lib/message-state.shared.ts'
-import type { Question } from '../messages/refs.ts'
+import type { Question, Message as StoredMessage } from '../messages/refs.ts'
 import { cardKey } from '../../lib/question-cards.shared.ts'
 import type { CardState } from './state.web.ts'
 
@@ -12,6 +12,7 @@ export type Message = {
   state: string
   questions?: Question[]
   closed?: { replacedBy: number } | { concluded: true }
+  carried?: StoredMessage['carried']
 }
 
 export const waitsOnUser = (message: Message) => openQuestion(message)
