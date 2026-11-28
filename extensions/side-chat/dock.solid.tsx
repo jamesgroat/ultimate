@@ -106,9 +106,17 @@ export const dock = createRoot(() => {
   const [local, setLocal] = createSignal<Record<string, Local>>({})
   const [error, setError] = createSignal<string | undefined>()
   const cues = createCues(cuesOn)
+  let speechError: string | undefined
   speech.failure.subscribe(() => {
     const failure = speech.failure.get()
-    if (failure?.key !== undefined && failure.key === voiced) setError(failure.message)
+    if (failure?.key !== undefined && failure.key === voiced) {
+      speechError = failure.message
+      setError(failure.message)
+    } else if (speechError !== undefined) {
+      const previous = speechError
+      speechError = undefined
+      setError((current) => (current === previous ? undefined : current))
+    }
   })
   let stopPulse: (() => void) | undefined
   machine.subscribe(() => {
@@ -132,7 +140,10 @@ export const dock = createRoot(() => {
     local,
     setLocal,
     error,
-    setError,
+    setError: (message: string | undefined) => {
+      speechError = undefined
+      setError(message)
+    },
     cues,
     player,
   }

@@ -286,9 +286,9 @@ export function fetchedVoice(options: {
   async function play(text: string, rate: number, events: SpeechEvents, mine: number) {
     const parts = request(text)
     const first = clauses(text)[0]
-    options.waiting?.(true)
     try {
       for (const [at, part] of parts.entries()) {
+        options.waiting?.(true)
         const src = await part
         if (mine !== turn) return
         await clip(src, rate, () => {
