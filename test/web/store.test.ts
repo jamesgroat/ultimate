@@ -54,6 +54,18 @@ const subscriptionBatches = (fetch: ReturnType<typeof setup>['fetch']) =>
     .map(([, init]) => JSON.parse(init?.body as string) as SubscriptionsRequest)
 
 describe('web replica store', () => {
+  it('takes host-browser eligibility from each connection handshake', () => {
+    const { store, latest } = setup()
+    const source = latest()
+    source.open()
+    expect(store.getState().localDesktop).toBe(false)
+    source.send('stream', { id: source.id!, localDesktop: true })
+    expect(store.getState().localDesktop).toBe(true)
+    source.send('stream', { id: source.id!, localDesktop: false })
+    expect(store.getState().localDesktop).toBe(false)
+    store.stop()
+  })
+
   it('applies ops to the snapshot and starts over from a fresh snapshot after a reconnect', () => {
     const { store, server, latest } = setup()
     const source = latest()

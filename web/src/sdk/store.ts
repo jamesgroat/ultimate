@@ -59,6 +59,7 @@ export interface State {
   viewer?: string
   /** Every page announced as a person's tab (`present`), this one included; nothing is kept when the server restarts. */
   pages: readonly PresentPage[]
+  localDesktop?: boolean
   system?: SystemInfo
   conversations: readonly ConversationSummary[]
   tasks?: TaskGraph
@@ -748,6 +749,7 @@ export function createStore(options: StoreOptions = {}) {
           streamId = handshake.id
           if (state.login !== handshake.login) set({ login: handshake.login })
           announce()
+          set({ localDesktop: handshake.localDesktop })
           abortActiveFlush()
           flushing = false
           flushQueued = false
