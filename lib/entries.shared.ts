@@ -1,8 +1,18 @@
-import type { ConversationId, EntryRecord, Tx } from '@earendil-works/pi-durable'
+import {
+  defineEntry,
+  type ConversationId,
+  type EntryRecord,
+  type Tx,
+} from '@earendil-works/pi-durable'
 
 export const isInput = (entry: EntryRecord) => entry.kind === 'pi.user' || entry.input === true
 
+export const ForwardedImages = defineEntry<{
+  images: { type: 'image'; data: string; mimeType: string }[]
+}>('board.images')
+
 export function imagesOf(entry: EntryRecord | undefined) {
+  if (entry && ForwardedImages.is(entry)) return entry.data.images
   return (entry?.model ?? []).flatMap((message) =>
     (message.role === 'user' || message.role === 'toolResult') &&
     typeof message.content !== 'string'
