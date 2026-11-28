@@ -6,6 +6,7 @@ import { meansNone } from '../lib/errors.shared.ts'
 
 export interface AccessRule {
   origin: string
+  localAddresses?: string[]
   verify(request: {
     headers: IncomingHttpHeaders
   }):
@@ -142,6 +143,22 @@ function lastProxyVouchedTailnetAddress(header: string | string[] | undefined) {
   return tailscaleCgnatAndUlaRanges.check(address, family === 4 ? 'ipv4' : 'ipv6')
     ? address
     : undefined
+}
+
+export function localDesktop(headers: IncomingHttpHeaders, port: string, rules: Set<AccessRule>) {
+  if (!proxied(headers)) return loopbackAuthority(headers.host, port)
+  const login = headers['tailscale-user-login']
+  if (typeof login !== 'string' || !login) return false
+  const address = lastProxyVouchedTailnetAddress(headers['x-forwarded-for'])
+  return (
+    !!address &&
+    [...rules].some(
+      (rule) =>
+        headers.host === new URL(rule.origin).host &&
+        (!headers.origin || headers.origin === rule.origin) &&
+        rule.localAddresses?.includes(address),
+    )
+  )
 }
 
 export function proxied(headers: IncomingHttpHeaders) {

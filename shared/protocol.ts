@@ -218,7 +218,7 @@ export const SOURCE_HEADER = 'x-ultimate-source'
 export const ZONE_HEADER = 'x-ultimate-zone'
 type CommittedUiRevision = number
 export type UiUpdateResponse = { ok: true; rev: CommittedUiRevision }
-type StreamHandshakeBeforeSubscriptions = { id: string; login?: string }
+type StreamHandshakeBeforeSubscriptions = { id: string; login?: string; localDesktop: boolean }
 type HttpStatusOfRefusedOpen = number
 export interface ReadSpec {
   extension: string

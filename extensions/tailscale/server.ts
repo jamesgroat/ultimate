@@ -79,7 +79,7 @@ export default function tailscale(host: ExtensionHost) {
       property === 'UserID' && typeof value === 'number' ? context?.source : value,
     ) as {
       BackendState?: string
-      Self?: { DNSName?: string; UserID?: string }
+      Self?: { DNSName?: string; UserID?: string; TailscaleIPs?: string[] }
       User?: Record<string, { LoginName?: string; DisplayName?: string }>
       CertDomains?: string[]
     }
@@ -281,6 +281,7 @@ export default function tailscale(host: ExtensionHost) {
         const url = `https://${dns}:${port}`
         remove = host.access.allow({
           origin: url,
+          localAddresses: node.Self?.TailscaleIPs ?? [],
           verify: async ({ headers }) => {
             const login = headers['tailscale-user-login']
             if (typeof login !== 'string') return undefined

@@ -46,7 +46,7 @@ import { Metadata } from './metadata.ts'
 import { EVENT_LOG_LABEL, emit, recordNotice, uiChange } from './events.ts'
 import { ChangedEvent, UserInputEvent, writerOf } from '../shared/events.ts'
 import type { Device } from '../shared/events.ts'
-import { admit, deviceOf, sourceOf, writerDevice, loopbackAuthority, proxied } from './request-security.ts'
+import { admit, deviceOf, sourceOf, writerDevice, localDesktop } from './request-security.ts'
 import { openExternal } from './open-external.ts'
 import { externalUrl } from '../shared/external-link.ts'
 import type { Access } from './request-security.ts'
@@ -443,7 +443,15 @@ export async function createApi(
     pageConnected()
     const { send } = sse
     const { login } = device
-    send('stream', { id, ...(login ? { login } : {}) })
+    send('stream', {
+      id,
+      ...(login ? { login } : {}),
+      localDesktop: localDesktop(
+        request.headers,
+        new URL(system.current().process.url).port || '80',
+        access.rules,
+      ),
+    })
     sendViewer(connection)
     send('pages', presentPages())
     send('system', system.current())
@@ -849,10 +857,10 @@ export async function createApi(
         if (url.pathname === '/api/open-external') {
           if (
             sourceOf(request.headers).source !== 'person' ||
-            proxied(request.headers) ||
-            !loopbackAuthority(
-              request.headers.host,
+            !localDesktop(
+              request.headers,
               new URL(system.current().process.url).port || '80',
+              access.rules,
             )
           )
             throw new HttpError(403, 'External links require a local user')
