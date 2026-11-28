@@ -1,10 +1,12 @@
 import './index.css'
+import { externalAnchorClick } from './sdk/open-external.ts'
 import { render } from '@solidjs/web'
 import { App } from './app/App.solid.tsx'
 import { PageBoundary } from './app/page-failure.solid.tsx'
 import { loadExtensions } from './extensions.ts'
 import { store, uiAgent } from './sdk/client.ts'
 
+document.addEventListener('click', externalAnchorClick)
 store.start()
 addEventListener('pagehide', (event) => {
   if (event.persisted) store.stop()
