@@ -29,6 +29,33 @@ let ultimateRoot: string
 const servers: Awaited<ReturnType<typeof fauxServer>>[] = []
 beforeAll(async () => {
   ultimateRoot = await sourceCopy(await temp())
+  await writeFile(
+    join(ultimateRoot, 'lib/exec.ts'),
+    `
+    import { writeFile } from 'node:fs/promises'
+    import { execFile } from './spawn.ts'
+    export const exec = async (command, args, options) => {
+      if (command !== 'ffmpeg') return execFile(command, args, options)
+      await writeFile(args.at(-1), Buffer.from([1, 0]))
+      return { stdout: '', stderr: '' }
+    }
+  `,
+  )
+  const speak = join(ultimateRoot, 'extensions/speak')
+  await mkdir(speak, { recursive: true })
+  await writeFile(
+    join(speak, 'server.ts'),
+    `export const actions = {
+    sttStatus: async () => (await fetch('https://local.test/status')).json(),
+    transcribe: async () => {
+      const answer = await fetch('https://local.test/transcribe')
+      if (!answer.ok) throw new Error('worker unavailable')
+      return answer.json()
+    },
+  }
+  export default { name: 'speak' }
+  `,
+  )
 })
 afterEach(async () => {
   vi.unstubAllGlobals()
@@ -53,9 +80,13 @@ async function fixture(seedMain = true) {
   await writeSecret(home, 'OPENAI_API_KEY', 'sk-test')
   const realFetch = globalThis.fetch
   const transcribed: string[] = []
+  const local = { ready: true, hint: 'Install local Parakeet' }
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : input.toString()
-    if (url !== 'https://api.openai.com/v1/audio/transcriptions') return realFetch(input, init)
+    if (url === 'https://api.openai.com/v1/audio/transcriptions')
+      throw new Error('Paid transcription must never be called')
+    if (url === 'https://local.test/status') return Promise.resolve(Response.json(local))
+    if (url !== 'https://local.test/transcribe') return realFetch(input, init)
     const text = transcribed.shift()
     return Promise.resolve(
       text === undefined
@@ -151,6 +182,7 @@ async function fixture(seedMain = true) {
     action,
     turn,
     transcribed,
+    local,
     forkOf,
     session,
     quiet,
@@ -352,7 +384,7 @@ it('forks @ultimate once per session, hears the newest recording and keeps histo
   const kept = recorded.data.result.audio as string
   const first = await f.turn({ key: 'one', text: '', audio: kept, seconds: 2 })
   await until(async () => (await f.forkOf(first.id))?.failed?.[kept] !== undefined)
-  expect((await f.forkOf(first.id))?.failed?.[kept]).toContain('HTTP 429')
+  expect((await f.forkOf(first.id))?.failed?.[kept]).toContain('worker unavailable')
   expect(first.route).toBe('audio')
   const fork = f.requests.at(-1)!
   expect(fork.model).toBe('gemini-faux')
@@ -386,9 +418,12 @@ it('forks @ultimate once per session, hears the newest recording and keeps histo
     'by voice (their recording follows): what about the sidebar',
   )
   expect(
-    later.messages.filter(
-      (message) =>
-        message.role === 'user' && JSON.stringify(message).includes('(no transcript yet)'),
+    later.messages.filter((message) =>
+      userParts(message).some(
+        (part) =>
+          part.type === 'text' &&
+          part.text.startsWith('The user, by voice (their recording follows): (no transcript yet)'),
+      ),
     ),
   ).toHaveLength(1)
 
@@ -677,6 +712,22 @@ it('a subagent or a root has no side chat; a branch fork hands off to a standing
   const main = await (await harness.conversation(f.main, context))!.context(context)
   expect(main.entries.some((entry) => entry.kind === 'side-chat.handoff')).toBe(true)
   expect((await branch.entries()).some((entry) => entry.kind === 'side-chat.handoff')).toBe(false)
+})
+
+it('a missing local engine stays unavailable even with an OpenAI key configured', async () => {
+  const f = await fixture()
+  f.local.ready = false
+  const { setup, transcribes } = (await f.action('status', null)).data.result
+  expect(transcribes).toBe(false)
+  expect(setup.transcription).toEqual({
+    ready: false,
+    detail: 'Local Parakeet transcription is unavailable',
+    fix: 'Install local Parakeet',
+  })
+  const kept = (await f.action('record', { audio, mimeType: 'audio/webm' })).data.result.audio
+  const id = (await f.session())!.id!
+  await until(async () => (await f.forkOf(id))?.failed?.[kept] !== undefined)
+  expect((await f.forkOf(id))?.failed?.[kept]).toContain('Local Parakeet unavailable')
 })
 
 it('the status lists the ready model and transcription', async () => {

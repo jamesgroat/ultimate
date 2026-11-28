@@ -32,7 +32,7 @@ import { arr, bool, lit, num, obj, opt, str, union } from '@earendil-works/pi-sc
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { implementAction } from '../../lib/actions.ts'
 import { defineEffect } from '../../lib/effect.ts'
-import { openaiSecretOrNonOAuthKey, openaiTranscribe } from '../../lib/openai.ts'
+import { localTranscript, localTranscriptionStatus } from './local.ts'
 import { imagesOf, isInput } from '../../lib/entries.shared.ts'
 import { offsetEntryId, parseConversationId } from '../../lib/ids.shared.ts'
 import { openQuestion as isOpenQuestion } from '../../lib/message-state.shared.ts'
@@ -102,7 +102,6 @@ import { checkpointEvery } from '../../shared/checkpoint.ts'
 const DEFAULT_MODEL = { provider: 'claude-code', modelId: 'claude-opus-5-5' }
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024
 const PLACEHOLDER = '(no transcript yet)'
-const TRANSCRIBE_TIMEOUT_MS = 65_000
 const MAX_WORDS = 6_000
 const UNHEARD = '(still being transcribed)'
 const IDLE_MS = QUIET_MINUTES * 60_000
@@ -233,19 +232,8 @@ const transcribeEffect = (host: ExtensionHost) =>
   defineEffect<{ session: ConversationId; audio: string }, string>(
     'side-chat.transcribe',
     async ({ session, audio }, { signal }) => {
-      const key = await openaiSecretOrNonOAuthKey(host, signal)
-      if (!key) throw new Error('Transcription needs an OpenAI API key in ⌘K → Secrets')
-      const { data, mimeType } = await readRecording(host, session, audio)
-      const answer = await openaiTranscribe(
-        key,
-        new Blob([Buffer.from(data, 'base64')], { type: mimeType }),
-        AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)]),
-      )
-      if (answer.text === undefined)
-        throw new Error(
-          `Transcription failed (HTTP ${answer.status})${answer.detail ? `: ${answer.detail}` : ''}`,
-        )
-      const heard = answer.text.trim()
+      const recording = await readRecording(host, session, audio)
+      const heard = await localTranscript(host, recording, signal)
       if (!heard) await dropSilentTurn(host, session, audio)
       return heard
     },
@@ -689,7 +677,7 @@ const unwrap = <T extends object>(args: unknown) =>
   (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Partial<T>
 
 export const actions = {
-  status: implementAction(StatusAction, async (args, { host }) => {
+  status: implementAction(StatusAction, async (args, { host, signal }) => {
     const of = await sourceOf(host, args)
     const forkable =
       of !== undefined &&
@@ -733,7 +721,8 @@ export const actions = {
         : 'Log in to its provider, or pick another model in the prompt box below.',
       default: 'Log in to its provider, or pick another model in the prompt box below.',
     }[source]
-    const transcribes = !!(await openaiSecretOrNonOAuthKey(host))
+    const local = await localTranscriptionStatus(host, signal)
+    const transcribes = local.ready
     return {
       forkable,
       model: name,
@@ -754,12 +743,13 @@ export const actions = {
         transcription: transcribes
           ? {
               ready: true,
-              detail: 'OpenAI transcription: your words show as text and reach any model',
+              detail: 'Local Parakeet transcription: your words show as text and reach any model',
             }
           : {
               ready: false,
-              detail: 'OpenAI transcription is missing',
-              fix: 'Required: add OPENAI_API_KEY in ⌘K → Secrets.',
+              detail: 'Local Parakeet transcription is unavailable',
+              fix:
+                local.hint ?? 'Check the speak local transcription setup and ffmpeg installation.',
             },
       },
     }

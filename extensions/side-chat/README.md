@@ -18,9 +18,13 @@ A fork starts with the source's last completed input and answer, takes up the so
 
 ## Setup
 
-Side chat is on by default and requires `dictation`, `read-aloud` and `page-agent`, which are also on by default. Text only needs a model login. To talk, use a microphone on a secure page and add `OPENAI_API_KEY` in **Secrets** (an OpenAI provider API key can also supply transcription). The setup card tells you what is missing. Gemini models receive the recording on the newest turn and text thereafter; other models receive the transcript.
+Side chat is on by default and requires `dictation`, `read-aloud` and `page-agent`, which are also on by default. Text only needs a model login. To talk, use a microphone on a secure page, install `ffmpeg` on the server's PATH, and enable the personal `speak` extension with its local Parakeet setup. The setup card reports when that engine is unavailable. Recordings never fall back to paid OpenAI transcription. Gemini models receive the recording on the newest turn and text thereafter; other models receive the transcript.
 
 Pick a model and thinking level in the side chat composer. The project keeps that pick for the next fork. Without a pick it reads `"sideChat": { "model": "provider/model" }` from `~/.ultimate/settings.json`, then uses `claude-code/claude-opus-5-5` if no model is configured. The default thinking level is low, clamped to the model's supported levels.
+
+## Local recording transcription
+
+Side chat uses the same local contract as the former voice-live integration: `speak.sttStatus` must return `{ ready: true }`; `ffmpeg` converts the browser's WebM, MP4 or Ogg recording to mono 16 kHz signed PCM16, and `speak.transcribe({ pcm: base64, turn: false })` returns `{ text }`. Conversion and engine errors stay on the recorded turn. No Smart Turn or old turn-taking is enabled. Configure the Python environment and shared worker as described by speak's README (`SPEAK_MLX_PYTHON` may override its interpreter); no OpenAI key is needed for transcription. The side-chat model still needs its own provider login, and an audio-capable model still receives the recording.
 
 ## Extension contract
 
