@@ -65,8 +65,8 @@ afterEach(async () => {
 
 const audio = Buffer.from('voice recording bytes').toString('base64')
 
-async function fixture(seedMain = true) {
-  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+async function fixture(seedMain = true, advanceClock = true) {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: advanceClock })
   const home = await temp('ultimate-side-chat-')
   await mkdir(join(home, '.ultimate'), { recursive: true })
   await writeFile(
@@ -159,6 +159,7 @@ async function fixture(seedMain = true) {
   const action = (name: string, args: unknown) =>
     post(server, `/api/extensions/side-chat/actions/${name}`, { args, conversationId: main })
   const turn = async (args: unknown) => {
+    vi.advanceTimersByTime(1)
     const result = await action('turn', args)
     expect([result.status, result.data.error]).toEqual([200, undefined])
     const id = result.data.result.conversation as ConversationId
@@ -379,7 +380,7 @@ const userParts = (message: Message | undefined) =>
   message?.role === 'user' && typeof message.content !== 'string' ? message.content : []
 
 it('forks @ultimate once per session, hears the newest recording and keeps history as text', async () => {
-  const f = await fixture()
+  const f = await fixture(true, false)
   const recorded = await f.action('record', { audio, mimeType: 'audio/webm' })
   const kept = recorded.data.result.audio as string
   const first = await f.turn({ key: 'one', text: '', audio: kept, seconds: 2 })
@@ -414,16 +415,22 @@ it('forks @ultimate once per session, hears the newest recording and keeps histo
     ),
   )
   expect(audioParts).toEqual([])
-  expect(JSON.stringify(later.messages)).toContain(
-    'by voice (their recording follows): what about the sidebar',
+  const voiceText = later.messages.flatMap((message) =>
+    userParts(message).flatMap((part) =>
+      part.type === 'text' && part.text.startsWith('The user, by voice') ? [part.text] : [],
+    ),
   )
+  expect(voiceText).toEqual([
+    'The user, by voice (their recording follows): (no transcript yet)',
+    'The user, by voice (their recording follows): what about the sidebar',
+  ])
+  expect(userParts(later.messages.at(-1))).toEqual([
+    { type: 'text', text: 'The user, typed: typed follow-up' },
+  ])
   expect(
-    later.messages.filter((message) =>
-      userParts(message).some(
-        (part) =>
-          part.type === 'text' &&
-          part.text.startsWith('The user, by voice (their recording follows): (no transcript yet)'),
-      ),
+    later.messages.filter(
+      (message) =>
+        message.role === 'user' && JSON.stringify(message).includes('(no transcript yet)'),
     ),
   ).toHaveLength(1)
 
