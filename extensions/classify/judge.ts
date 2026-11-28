@@ -57,7 +57,17 @@ export function judge(classify: ClassifyService): JudgeService {
   }
   return {
     report: (state, signal) => probability(state, reportQuestion, 'report', signal),
-    asks: (message, signal) =>
-      probability({ message: excerpt(message) }, asksQuestion, 'asks', signal),
+    asks: (message, signal, cards) =>
+      probability(
+        { message: excerpt(message), ...(cards ? { cards } : {}) },
+        cards
+          ? {
+              ...asksQuestion,
+              instructions: `${asksQuestion.instructions} This is final prose. Count a conditional offer to proceed only on the user's go as asking. Ignore quoted or nested examples. If the open answer cards already ask the same decision, it only informs; a different decision still asks.`,
+            }
+          : asksQuestion,
+        'asks',
+        signal,
+      ),
   }
 }

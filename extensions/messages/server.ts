@@ -26,6 +26,7 @@ import { Judgements, Messages, MessagesApi, MessageSent } from './api.ts'
 import { gist, openQuestion, openQuestionsNote, questionsParameter } from './questions.ts'
 import { callerOf } from './caller.shared.ts'
 import { judge } from './judge.ts'
+import { claimNudge, decisionProse, Nudged } from './nudge.ts'
 import { CallerAction, SettleAction } from './refs.ts'
 import type { Via } from './refs.ts'
 import { implementAction } from '../../lib/actions.ts'
@@ -361,9 +362,52 @@ export default function messages(host: ExtensionHost) {
       hook(GenerationTask, {
         // Pi upstream: @earendil-works/pi-durable@1.7.0 — patched transactional beforeInput hook.
         beforeInput: (_input, api) => openQuestionsNote(api.tx, api.conversationId, Date.now()),
-        onYield: async (_answer, api, ctx) => {
+        onYield: async (final, api, ctx) => {
           await observeRun(api.conversationId, api.taskId, ctx)
-          return undefined
+          if ((await parentOf(host, api.conversationId, ctx)) !== undefined) return undefined
+          const conversation = await host.harness().conversation(api.conversationId, ctx)
+          if (!(await conversation?.agent(ctx))?.tools.some((tool) => tool.name === 'message'))
+            return undefined
+          const run = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run
+          if (!run?.inputs.length) return undefined
+          if ((await api.snapshot(Nudged, api.conversationId, ctx))?.run === run.inputs[0])
+            return undefined
+          for (const id of run.inputs) {
+            const input = await (await host.harness().submission(id, ctx))?.status(ctx)
+            if (input?.type !== 'input' || input.status !== 'placed') return undefined
+            const entry = await api.entry(input.entry, ctx)
+            if (
+              entry?.kind !== 'pi.user' &&
+              entry?.kind !== 'voice.utterance' &&
+              !(
+                entry?.kind === 'board.message' &&
+                (entry.data as { from?: unknown })?.from === 'user'
+              )
+            )
+              return undefined
+          }
+          const text = decisionProse(
+            final.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join(''),
+          )
+          if (!text) return undefined
+          const cards = ((await api.snapshot(Messages, ROOT_CONVERSATION_ID, ctx))?.messages ?? [])
+            .filter(
+              (m) =>
+                m.from === api.conversationId &&
+                m.to === 'user' &&
+                m.reply &&
+                m.state === 'delivered' &&
+                m.questions?.length,
+            )
+            .map((m) => JSON.stringify(m.questions))
+          const verdict = await judge(
+            host,
+            (service, signal) => service.asks(text, signal, cards),
+            ctx.abortSignal ?? new AbortController().signal,
+          )
+          if (!('p' in verdict) || verdict.p < 0.8) return undefined
+          const correction = await claimNudge(host, api.conversationId, api.taskId, ctx)
+          return correction ? { kind: 'continue' as const, continue: correction } : undefined
         },
       }),
     ],
@@ -417,7 +461,7 @@ export default function messages(host: ExtensionHost) {
             await api.memo('asking', true, ctx)
             const verdict = await judge(
               host,
-              (service, signal) => service.asks(input.text, signal),
+              (service, signal) => service.asks(decisionProse(input.text), signal),
               ctx.abortSignal ?? new AbortController().signal,
             )
             return (await api.memo('asks', 'p' in verdict ? verdict.p : 0, ctx)) < 0.5
@@ -461,6 +505,22 @@ export default function messages(host: ExtensionHost) {
             }
           if (input.to !== 'user')
             return { output: [{ type: 'text', text: `Message ${id} sent.` }] }
+
+          let asks = await api.memo<number>('asks', ctx)
+          if (!input.questions && asks === undefined && input.reply === false) {
+            const verdict = await judge(
+              host,
+              (service, signal) => service.asks(decisionProse(input.text), signal),
+              ctx.abortSignal ?? new AbortController().signal,
+            )
+            asks = await api.memo('asks', 'p' in verdict ? verdict.p : 0, ctx)
+          }
+          const correction =
+            !input.questions && asks !== undefined && asks >= 0.8
+              ? await claimNudge(host, api.conversationId, api.taskId, ctx)
+              : undefined
+          if (correction)
+            return { output: [{ type: 'text', text: `Message ${id} sent.\n\n${correction}` }] }
 
           const inputs =
             (await host.harness().snapshot(LiveDoc, api.conversationId, ctx))?.run?.inputs ?? []

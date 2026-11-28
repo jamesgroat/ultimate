@@ -1,8 +1,9 @@
 Answer cards for questions to the user from @ultimate and branches. One thing asks: a reply-expected message to the user
 that carries `questions`. The asker's `message { to: 'user', text, questions }` declares them; messages validates them at the tool
 boundary (`extensions/messages/questions.ts`) and stores them on the message, and the card renders exactly what was
-declared. No model reads the text, and nothing is extracted. Final answers never ask: the agents' instructions put
-every decision in such a message.
+declared. Nothing is extracted into cards. A card-less message reuses messages' quick classification for a corrective
+nudge; final prose to the user is checked too. At most one nudge per run asks the agent to send a typed card or stop
+asking. Quoted examples are excluded, and final prose already covered by an open card needs no correction.
 
 ```ts
 type Question = {

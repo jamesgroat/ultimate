@@ -134,9 +134,9 @@ export type JudgeService = {
   /**
    * The probability that `message`, an agent's message to the user without a question card, waits on the user's answer
    * rather than only informing them. It throws like `report`; messages sends it one-way on a throw or anything outside
-   * [0, 1].
+   * [0, 1]. With `cards`, checks final prose for a decision not already covered by those open typed cards.
    */
-  asks(message: string, signal: AbortSignal): Promise<number>
+  asks(message: string, signal: AbortSignal, cards?: string[]): Promise<number>
 }
 /**
  * The extension point that judges whether a branch's answer wakes its starter and whether a card-less message to the

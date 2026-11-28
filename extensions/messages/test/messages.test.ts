@@ -152,7 +152,10 @@ const anchor = defineTask<null, { phase: 'done' }, null>({
   abort: (_task, runtime, caller) =>
     runtime.commit(() => ({ status: 'terminal', outcome: { status: 'aborted' } }), caller),
 })
-const asking = { report: async () => 1, asks: async () => 1 } satisfies JudgeService
+const asking = {
+  report: async () => 1,
+  asks: async (_message, _signal, cards) => (cards ? 0 : 1),
+} satisfies JudgeService
 
 function gate() {
   let release!: () => void
@@ -897,6 +900,31 @@ it('answers questions to the user through answer cards or input in the sender co
   await f.open()
   expect(await state(second.id)).toBe('delivered')
 })
+it('nudges once per run for an uncarded user message or final decision, reusing the message verdict', async () => {
+  const f = await fixture()
+  const asked: string[] = []
+  f.provided.set(Judge.name, {
+    ...asking,
+    asks: async (text) => {
+      asked.push(text)
+      return 0.9
+    },
+  } satisfies JudgeService)
+  await f.send('user', 'Should I ship it?')
+  expect(asked).toEqual(['Should I ship it?'])
+  expect(f.observed.filter((text) => text.includes('only corrective nudge'))).toHaveLength(1)
+  await (
+    await f.opened.root.submit({ type: 'input', content: 'Should I choose blue?' }, context)
+  ).wait(context)
+  expect(asked).toHaveLength(2)
+  expect(f.observed.filter((text) => text.includes('only corrective nudge'))).toHaveLength(2)
+  await (
+    await f.recipient.submit({ type: 'input', content: 'Should I choose green?' }, context)
+  ).wait(context)
+  expect(asked).toHaveLength(3)
+  expect(f.observed.filter((text) => text.includes('only corrective nudge'))).toHaveLength(3)
+})
+
 // poe2-rust #17139: two progress reports to the user without reply: false showed as open questions with an answer box.
 it('sends a card-less message to the user as a report unless the judge says it asks something', async () => {
   const f = await fixture()
