@@ -179,6 +179,7 @@ export type {
   ToolLineRenderer,
   ToolRenderer,
 } from './types.ts'
+export { openExternal } from './open-external.ts'
 export { ActionError } from './api.ts'
 export type { ActionOptions, Api } from './api.ts'
 export type { UiAgent } from './agent.ts'

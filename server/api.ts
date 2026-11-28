@@ -43,7 +43,9 @@ import { clampThinkingLevel, getSupportedThinkingLevels } from '@earendil-works/
 import { Metadata } from './metadata.ts'
 import { EVENT_LOG_LABEL, emit, uiChange } from './events.ts'
 import { ChangedEvent, UserInputEvent } from '../shared/events.ts'
-import { admit, deviceOf, sourceOf, writerDevice } from './request-security.ts'
+import { admit, deviceOf, sourceOf, writerDevice, loopbackAuthority, proxied } from './request-security.ts'
+import { openExternal } from './open-external.ts'
+import { externalUrl } from '../shared/external-link.ts'
 import type { Access } from './request-security.ts'
 import { conversationIndex } from './project.ts'
 import { shortTitle } from '../lib/title.ts'
@@ -790,6 +792,26 @@ export async function createApi(
             return revisionInSameCommit
           }, context)
           json(200, { ok: true, rev })
+          return true
+        }
+        if (url.pathname === '/api/open-external') {
+          if (
+            sourceOf(request.headers).source !== 'person' ||
+            proxied(request.headers) ||
+            !loopbackAuthority(
+              request.headers.host,
+              new URL(system.current().process.url).port || '80',
+            )
+          )
+            throw new HttpError(403, 'External links require a local user')
+          let href: string
+          try {
+            href = externalUrl(data.url)
+          } catch {
+            throw new HttpError(400, 'Expected an external HTTP(S) URL')
+          }
+          await openExternal(href)
+          json(200, { ok: true })
           return true
         }
         if (url.pathname === '/api/restart') {
