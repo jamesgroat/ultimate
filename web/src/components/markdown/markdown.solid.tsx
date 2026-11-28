@@ -31,6 +31,7 @@ import {
   useExtensions,
 } from '../../sdk/hooks.ts'
 import type { CodeBlockRenderer, InlineCodeRenderer, LinkRenderer } from '../../sdk/hooks.ts'
+import { openExternal } from '../../sdk/open-external.ts'
 import { highlight, plainLines } from './highlight.ts'
 import type { Line } from './highlight.ts'
 import {
@@ -171,7 +172,7 @@ function ConfirmedLink(props: {
             <Button
               size="sm"
               onClick={() => {
-                window.open(props.href, '_blank', 'noreferrer')
+                void openExternal(props.href)
                 setOpen(false)
               }}
             >

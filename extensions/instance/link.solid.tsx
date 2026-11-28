@@ -1,7 +1,7 @@
 import { children, createMemo, Match, Switch } from 'solid-js'
 import { Button } from '@/components/ui/button.solid.tsx'
 import type { LinkRenderer } from '@/sdk/solid'
-import { cn, useExternal, useSystem } from '@/sdk/solid'
+import { cn, openExternal, useExternal, useSystem } from '@/sdk/solid'
 import { at, label } from './links.ts'
 import { canFrameLoopbackPreviews, getPreviews, isLoopback, show, subscribe } from './previews.ts'
 import type { Preview } from './refs.ts'
@@ -67,7 +67,7 @@ export const PreviewLink: LinkRenderer = (props) => {
   const open = (event: MouseEvent) => {
     const link = target()
     if (link?.kind === 'frame') link.open(event)
-    if (link?.kind === 'tailnet') window.open(link.href, '_blank', 'noreferrer')
+    if (link?.kind === 'tailnet') void openExternal(link.href)
   }
   return (
     <Switch fallback={props.core}>

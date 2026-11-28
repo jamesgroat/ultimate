@@ -24,6 +24,7 @@
     "extensions/**/*.tsx",
     ".ultimate/extensions/**/*.tsx",
     "shared/protocol.ts",
+    "shared/external-link.ts",
     "shared/events.ts",
     "shared/extension-api.ts",
     "extensions/*/refs.ts",
