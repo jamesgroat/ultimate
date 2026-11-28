@@ -27,13 +27,16 @@ export const PrepareAction = actionRef<{ text: string; section: number }, Prepar
 )
 
 /**
- * `{ voice, text }` → `{ audio }`, the text read aloud by that OpenAI voice as base64 WAV; aborting the request cancels
- * it. Without text it only opens the connection, so the first sentence starts sooner.
+ * `{ voice, text }` → base64 audio with its MIME type. `local` uses the speak extension's configured Kokoro voice,
+ * never a fallback. Without text, warms the selected source. Aborting discards late local results.
  */
-export const SpeakAction = actionRef<{ voice: OpenAiVoice; text?: string }, { audio?: string }>(
-  'read-aloud',
-  'speak',
-)
+export const SpeakAction = actionRef<
+  { voice: OpenAiVoice | 'local'; text?: string },
+  { audio?: string; mimeType?: string }
+>('read-aloud', 'speak')
 
-/** `null` → `{ openai }`: whether an OpenAI key is available, so the OpenAI voice can speak. */
-export const SpeechStatusAction = actionRef<null, { openai: boolean }>('read-aloud', 'status')
+/** Server speech configuration, independent of transcription readiness or a warm worker. */
+export const SpeechStatusAction = actionRef<null, { openai: boolean; local: boolean }>(
+  'read-aloud',
+  'status',
+)

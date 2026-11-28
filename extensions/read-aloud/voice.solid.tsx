@@ -12,7 +12,10 @@ import { VOICES } from './voices.shared.ts'
 export const BLOCKED = 'Tap ▶ to let this page play sound'
 
 export const speech = createRoot(() => {
-  const [voice, setVoice] = useUiState<'system' | 'openai'>('ext.read-aloud.voice', 'openai')
+  const [voice, setVoice] = useUiState<'system' | 'openai' | 'local'>(
+    'ext.read-aloud.voice',
+    'openai',
+  )
   const [storedVoice, setOpenaiVoice] = useUiState('ext.read-aloud.openai-voice', 'cedar')
   const openaiVoice = (): OpenAiVoice => {
     const stored = storedVoice()
@@ -20,26 +23,38 @@ export const speech = createRoot(() => {
   }
   const [rate, setRate] = useUiState('ext.read-aloud.rate', 1.1)
   const [keyed, setKeyed] = createSignal<boolean | undefined>()
+  const [local, setLocal] = createSignal(false)
+  const [loadingVoice, setLoadingVoice] = createSignal(false)
+  const [warming, setWarming] = createSignal(false)
   const failure = cell<{ key?: string; message: string } | undefined>(undefined)
   const voices = systemVoices()
   const [voiced, setVoiced] = createSignal(voices.some())
   voices.subscribe(() => setVoiced(voices.some()))
-  const openaiOn = () => keyed() === true && (voice() === 'openai' || !voiced())
-  const openai = fetchedVoice({
-    load: async (text, signal) => {
-      const { audio } = await api.action(
-        SpeakAction,
-        { voice: openaiVoice(), text },
-        { conversationId: ROOT, signal },
-      )
-      return `data:audio/wav;base64,${audio}`
-    },
-    audio: new Audio(),
-    failed: (error) => {
-      failure.set({ key: player.state.get().key, message: `OpenAI voice: ${errorMessage(error)}` })
-      player.stop()
-    },
-  })
+  const localOn = () => voice() === 'local'
+  const openaiOn = () => !localOn() && keyed() === true && (voice() === 'openai' || !voiced())
+  const fetched = (source: 'local' | 'openai') =>
+    fetchedVoice({
+      load: async (text, signal) => {
+        const { audio, mimeType } = await api.action(
+          SpeakAction,
+          { voice: source === 'local' ? 'local' : openaiVoice(), text },
+          { conversationId: ROOT, signal },
+        )
+        return `data:${mimeType ?? 'audio/wav'};base64,${audio}`
+      },
+      audio: new Audio(),
+      waiting: setLoadingVoice,
+      failed: (error) => {
+        if (source === 'local') player.pause()
+        else player.stop()
+        failure.set({
+          key: player.state.get().key,
+          message: `${source === 'local' ? 'Local voice unavailable' : 'OpenAI voice'}: ${errorMessage(error)}`,
+        })
+      },
+    })
+  const openai = fetched('openai')
+  const localVoice = fetched('local')
   const system = systemVoice()
   let holding = () => false
   const player = createPlayer({
@@ -47,15 +62,17 @@ export const speech = createRoot(() => {
     enabled: () => true,
     listening: () => holding(),
     frame: animationFrames,
-    engine: () => (openaiOn() ? openai : system),
+    engine: () => (localOn() ? localVoice : openaiOn() ? openai : system),
   })
-  createEffect(openaiOn, () => player.switched())
+  const source = () => (localOn() ? 'local' : openaiOn() ? 'openai' : 'system')
+  createEffect(source, () => player.switched())
   for (const type of ['pointerdown', 'pointerup', 'keydown'] as const)
     addEventListener(
       type,
       () => {
-        openai.unlock?.()
-        system.unlock?.()
+        if (localOn()) localVoice.unlock?.()
+        else if (openaiOn()) openai.unlock?.()
+        else system.unlock?.()
       },
       { capture: true },
     )
@@ -71,7 +88,21 @@ export const speech = createRoot(() => {
       holding = hold
       player.load(key, sentences, streaming)
     },
+    resume() {
+      if (localOn()) localVoice.unlock?.()
+      failure.set(undefined)
+      player.resume()
+    },
+    toggle() {
+      failure.set(undefined)
+      player.toggle()
+    },
     failure,
+    loadingVoice,
+    warming,
+    local,
+    setLocal,
+    localOn,
     voice,
     setVoice,
     openaiVoice,
@@ -83,10 +114,16 @@ export const speech = createRoot(() => {
     voiced,
     openaiOn,
     warm() {
-      if (!openaiOn()) return
+      if (!openaiOn() && !localOn()) return
+      if (localOn()) setWarming(true)
       void api
-        .action(SpeakAction, { voice: openaiVoice() }, { conversationId: ROOT })
+        .action(
+          SpeakAction,
+          { voice: localOn() ? 'local' : openaiVoice() },
+          { conversationId: ROOT },
+        )
         .catch(overshadowed)
+        .finally(() => setWarming(false))
     },
   }
 })

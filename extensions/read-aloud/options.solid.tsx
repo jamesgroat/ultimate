@@ -39,6 +39,10 @@ export function SpeechOptions(props: { name: string }) {
   const keyed = () => speech.keyed() === true
   const voiceNote = () => {
     const needsKey = speech.keyed() === false && 'OpenAI voice needs OPENAI_API_KEY in ⌘K → Secrets'
+    if (speech.localOn())
+      return speech.local()
+        ? 'Configured Kokoro voice'
+        : 'Local needs Kokoro selected in Speak voice settings'
     if (speech.voiced()) return needsKey
     if (needsKey) return `No system voices in this browser. ${needsKey}`
     return keyed() && 'No system voices in this browser · speaking with OpenAI'
@@ -50,8 +54,12 @@ export function SpeechOptions(props: { name: string }) {
           Voice
           <SegmentedControl
             aria-label={named('Speech voice')}
-            bind={[() => (speech.openaiOn() ? 'openai' : 'system'), speech.setVoice]}
+            bind={[
+              () => (speech.localOn() ? 'local' : speech.openaiOn() ? 'openai' : 'system'),
+              speech.setVoice,
+            ]}
           >
+            <SegmentedControlItem value="local">Local</SegmentedControlItem>
             <SegmentedControlItem disabled={!speech.voiced()} value="system">
               System
             </SegmentedControlItem>

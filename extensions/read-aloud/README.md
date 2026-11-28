@@ -1,6 +1,16 @@
 Read aloud: the page's one speech player, and a speaker on each agent message's action row that plays the whole answer,
 lightly rewritten for listening.
 
+## Local speech
+
+Choose **Local** in Speech settings to use the optional personal `speak` extension's saved Kokoro voice and rate.
+Its `prefs` must select `source: 'mlx'` and `model: 'mlx-community/Kokoro-82M-bf16'`. No other model or speech
+source is substituted: missing configuration and render failures pause with **Voice unavailable · Retry**.
+Retry resumes the failed sentence. Local configuration does not depend on transcription readiness or a warm worker.
+The shared player warms via `mlxWarm`, renders via `render({ text, engine: 'mlx' })`, and uses the returned audio MIME.
+Loading audio shows **Loading voice…**; Stop cancels pending playback and late results are ignored. A tap unlocks the
+selected audio element synchronously, before any server work, for phone playback.
+
 ## How it works
 
 - **The player** (`speech.ts`, `voice.solid.tsx`) is one per page and keyed by source: `load(key, …)` stops whatever
