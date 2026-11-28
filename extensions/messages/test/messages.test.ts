@@ -1065,6 +1065,26 @@ it('answers the waking agent with the ask when input queued during its round lan
     state: expect.not.stringMatching(/failed/),
   })
 })
+it('routes an answer to a carried card to its current sender, not its old chapter conversation', async () => {
+  const f = await fixture()
+  const id = await sendMessage(
+    f.host,
+    f.recipient.id,
+    { to: 'user', text: 'Ship?', questions: [{ text: 'Ship?', kind: 'confirm' }] },
+    context,
+  )
+  await f.opened.harness.commit(async (tx) => {
+    const card = (await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages.find((m) => m.id === id)!
+    card.carried = { chapter: 'earlier', conversation: ROOT_CONVERSATION_ID, message: 40 }
+  }, context)
+  const answer = await f.service().answer(id, 'Yes', context)
+  expect((await f.log())!.messages.find((m) => m.id === answer)).toMatchObject({
+    from: 'user',
+    to: f.recipient.id,
+    re: id,
+  })
+})
+
 it('atomically admits only one answer-card reply through the Messages service', async () => {
   const f = await fixture()
   f.provided.set(Judge.name, asking)

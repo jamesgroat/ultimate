@@ -96,6 +96,7 @@ function RoundChip(props: { conversation: ConversationId; message: Message }) {
 
 function RoundExtras(props: { message: Message }) {
   const branch = () =>
+    !props.message.carried &&
     typeof props.message.from === 'number' &&
     props.message.to === 'user' &&
     props.message.reply &&

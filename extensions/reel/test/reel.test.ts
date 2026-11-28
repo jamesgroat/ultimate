@@ -156,6 +156,18 @@ const round = [
   ...shot(BRANCH, 10, 'c0', { url: '/' }, 'OLD'),
 ]
 
+it('does not replay a carried card against a matching call in the new chapter', async () => {
+  const carried = {
+    ...question(2, 'ask2'),
+    carried: { chapter: 'earlier', message: 2, conversation: BRANCH },
+  }
+  const { ctx } = fixture(round, [carried], ['ask1'])
+  expect(await actions.frames({ conversation: BRANCH, message: 2 }, ctx)).toEqual({
+    frames: [],
+    earlier: 0,
+  })
+})
+
 it("plays a question's round across the branch and its subagents, from its own history", async () => {
   const { own, ctx } = fixture(round, [question(2, 'ask2')], ['ask1'])
   const reel = await actions.frames({ conversation: BRANCH, message: 2 }, ctx)
