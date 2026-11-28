@@ -476,9 +476,14 @@ describe('settling for the user', () => {
           text.includes('settled for them by @ultimate') && text.includes('3: Yes, ship it'),
       ),
     ).toBe(true)
-    await expect(f.settle(id, { messageId: message!.id, text: 'No' })).rejects.toThrow(
-      'These questions are no longer open',
-    )
+    const original = log.find((m) => m.re === message!.id && m.from === 'user')!
+    expect(await f.settle(id, { messageId: message!.id, text: 'No' })).toEqual({
+      id: original.id,
+      alreadySettled: true,
+      state: 'answered',
+      answer: original.text,
+    })
+    expect((await f.log()).messages).toEqual(log)
   })
 })
 

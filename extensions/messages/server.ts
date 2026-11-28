@@ -196,6 +196,21 @@ export const actions = {
     const primary = (await host.harness().snapshot(Standing, ROOT_CONVERSATION_ID, ctx))?.ultimate
     if (conversationId === undefined || conversationId !== primary)
       throw new Error("Only @ultimate settles the user's questions")
+    const log = await host.harness().snapshot(Messages, ROOT_CONVERSATION_ID, ctx)
+    const asked = log?.messages.find((m) => m.id === messageId)
+    if (!asked) throw new Error(`Unknown message ${messageId as number}`)
+    if (asked.to === 'user' && (asked.state === 'answered' || asked.state === 'dismissed')) {
+      const reply = log!.messages.find(
+        (m) => m.re === messageId && m.from === 'user' && !m.clarifies,
+      )
+      if (reply)
+        return {
+          id: reply.id,
+          alreadySettled: true as const,
+          state: asked.state,
+          answer: reply.text,
+        }
+    }
     const entry = await userRunInput(host, conversationId, ctx)
     const via = { conversation: conversationId, ...(entry === undefined ? {} : { entry }) }
     return {
