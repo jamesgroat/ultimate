@@ -15,9 +15,12 @@ Durable messages between conversations, standing agents and the user. Built in a
   `stopped` when a person pressed Stop. A reply-enabled message back to a sender you still owe an answer (its
   reply-expected message is delivered and open) settles it as that answer, from codemode too. It ends the run only as the sole call of a top-level tool round; for
   @ultimate, only when every input of the run came from that sender. A message still queued is unread and never owed. `reply: false` is one-way.
-- **Images.** `images` forwards images from the sender's conversation: `'latest'` takes the newest entry with images in
-  the current turn and fails when there is none; an entry id names an older one. At most `maxImages`, each at most
-  `maxImageBytes` (`shared/protocol.ts`).
+- **Images.** `images` forwards images from the sender's own conversation: `'latest'` takes the newest entry with
+  images in the current turn (its input, or a tool result such as a screenshot since) and fails when there is none; an
+  entry id names an older one. At most `maxImages`, each at most
+  `maxImageBytes` including base64 encoding. Oversized images are re-encoded or downscaled with Pi's resize helper;
+  the message says “image compressed to fit”. Originals stay untouched; unsupported or unfittable images are refused,
+  never dropped. Prepared copies are stored once as attachment-only entries. `branch` uses the same path for its first message.
 
 ### Notes, reports and routing
 
