@@ -19,7 +19,9 @@ conversation as `#123` or `123`, a standing agent as `@name`, or `user`.
 - **Continuing work.** `request { id, action: 'work' }` selects one outstanding request for delegated work and
   acknowledges continuing work in this run, without closing it. Delegation with several eligible requests requires
   explicit selection. One-way messages neither complete nor reassign requests. A single corrective nudge at final
-  yield reminds the agent of unacknowledged requests; it does not loop or silently close them.
+  yield reminds the agent of requests read in that run; one-way-only turns do not re-nudge old debts. It does not loop
+  or silently close them. Built-in restricted agents include `request`; reply-expected delivery to a custom agent
+  without that tool is refused rather than creating an unanswerable request.
 - **Images.** `images` forwards images from the sender's own conversation: `'latest'` takes the newest entry with
   images in the current turn (its input, or a tool result such as a screenshot since) and fails when there is none; an
   entry id names an older one. At most `maxImages`, each at most
