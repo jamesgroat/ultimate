@@ -102,6 +102,7 @@ table once its mistake can no longer happen.
 | Pi couplings are listed and marked                                           | `scripts/pi-upstream.ts`                                              |
 | Every agent is a definition the Agents panel shows; no prompts built in code | `ultimate/instructions-from-definitions`, `extensions/<name>/agents/` |
 | No dead code, shims, slop or tests that restate the implementation           | the review team (`reviewer-simplicity`)                               |
+| Report behaviour changes, their authority and matching proof; changed tests cannot authorize a changed requirement | coordinator report + reviewer prompts: passing new expectations can hide lost behaviour |
 
 Reject slop and jargon: keep code and explanations direct, minimal, and grounded in evidence. No backward-compatibility
 shims or speculative fallbacks; move forward and update callers. Commit tests for a feature's core path and one
