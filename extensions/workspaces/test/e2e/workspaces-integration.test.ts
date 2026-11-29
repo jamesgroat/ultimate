@@ -225,6 +225,12 @@ async function fixture(
       const { tool, args } = JSON.parse(text.slice(5))
       return fauxAssistantMessage(fauxToolCall(tool, args), { stopReason: 'toolUse' })
     }
+    const request = /^Message from [\s\S]*\nAgent request (\d+):/.exec(text)
+    if (last.role === 'user' && request)
+      return fauxAssistantMessage(
+        fauxToolCall('request', { id: Number(request[1]), action: 'reply', text: 'finished' }),
+        { stopReason: 'toolUse' },
+      )
     if (last.role === 'toolResult') return fauxAssistantMessage(text)
     return fauxAssistantMessage('finished')
   }
@@ -1129,6 +1135,27 @@ async function concluding() {
   return { f, id }
 }
 
+async function replyServed(
+  f: Awaited<ReturnType<typeof fixture>>,
+  request: number,
+  asker: ConversationId,
+  text: string,
+) {
+  await f.opened.harness.commit(async (tx) => {
+    const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
+    log.messages.push({
+      id: request,
+      from: asker,
+      to: ROOT_CONVERSATION_ID,
+      text: 'Delegated request',
+      at: 0,
+      reply: true,
+      state: 'delivered',
+    })
+  }, context)
+  await f.call(ROOT_CONVERSATION_ID, 'request', { id: request, action: 'reply', text })
+}
+
 it.concurrent('notes a clean landing without a branch run, concludes and releases it, and wakes its starter once across replay', async () => {
   const { f, id } = await concluding()
   const asker = await f.opened.harness.createConversation(
@@ -1228,6 +1255,12 @@ it.concurrent('notes a clean landing without a branch run, concludes and release
     ).toContain('Commits:')
   }
   await checkReports()
+  await replyServed(
+    f,
+    request,
+    asker.id,
+    `Result of #${id}, which worked on your message ${request}`,
+  )
   const results = async () =>
     (await messageLog(f)).filter((m) => m.to === asker.id && m.re === request)
   await until(async () => (await results()).length === 1)
@@ -1340,11 +1373,14 @@ it.concurrent('concludes a branch that landed while busy once a run ended by its
   }, context)
   f.prepared.registry.install(defineExtension({ name: 'test-writing' }))
   await branchRuns(
-    `CALL ${JSON.stringify({ tool: 'message', args: { to: '#1', text: 'Nothing left.' } })}`,
+    `CALL ${JSON.stringify({ tool: 'request', args: { id: (await messageLog(f)).find((m) => m.to === id && m.text === 'Anything left?')!.id, action: 'reply', text: 'Nothing left.' } })}`,
   )
   expect(
     JSON.stringify(
-      (await f.opened.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages.at(-1),
+      (await f.opened.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages.find(
+        (message) =>
+          message.from === id && message.re !== undefined && message.text === 'Nothing left.',
+      ),
     ),
   ).toContain('Nothing left.')
   expect(await concludedIds(f)).toContain(id)
@@ -1449,6 +1485,7 @@ it.concurrent("gives the asker a landed branch's final reply instead of a lost-r
   )
   await routed(f, id)
   expect(await concludedIds(f)).toContain(id)
+  await replyServed(f, request, asker.id, `Result of #${id}`)
   await until(async () => (await messageLog(f)).some((m) => m.to === asker.id && m.re === request))
   expect((await messageLog(f)).find((m) => m.to === asker.id && m.re === request)).toMatchObject({
     text: expect.stringContaining(`Result of #${id}`),

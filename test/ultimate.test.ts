@@ -47,7 +47,7 @@ async function fixture(onRequest?: (text: string, home: string) => Promise<void>
   await mkdir(join(home, '.ultimate/agents'), { recursive: true })
   await writeFile(
     join(home, '.ultimate/agents/dice.md'),
-    '---\nname: dice\ndescription: Dice\nresident: true\ntools: [message]\n---\nAnswer concisely.',
+    '---\nname: dice\ndescription: Dice\nresident: true\ntools: [message, request]\n---\nAnswer concisely.',
   )
   await writeFile(
     join(root, '.ultimate/settings.json'),
@@ -94,6 +94,18 @@ async function fixture(onRequest?: (text: string, home: string) => Promise<void>
         return fauxAssistantMessage([fauxToolCall('message', JSON.parse(command.slice(5)))], {
           stopReason: 'toolUse',
         })
+      const request = /^Message from [\s\S]*\nAgent request (\d+):/.exec(text)
+      if (last.role === 'user' && request)
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('request', {
+              id: Number(request[1]),
+              action: 'reply',
+              text: `Answer: ${text}`,
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        )
       return fauxAssistantMessage(
         last.role === 'toolResult' ? `Tool result: ${text}` : `Answer: ${text}`,
       )
@@ -343,7 +355,7 @@ it('refreshes standing definitions for numeric-address deliveries', async () => 
   const dice = await f.subagents.standing('dice', context)
   await writeFile(
     join(f.home, '.ultimate/agents/dice.md'),
-    '---\nname: dice\ndescription: Dice\nresident: true\ntools: [message]\n---\nEdited numeric recipient.',
+    '---\nname: dice\ndescription: Dice\nresident: true\ntools: [message, request]\n---\nEdited numeric recipient.',
   )
   await ask(
     f.server,
@@ -488,7 +500,7 @@ it('switches a conversation whose pinned model lost its login to its definition 
   const f = await fixture()
   await writeFile(
     join(f.home, '.ultimate/agents/dice.md'),
-    '---\nname: dice\ndescription: Dice\nresident: true\nmodel: faux/faux-think\ntools: [message]\n---\nAnswer concisely.',
+    '---\nname: dice\ndescription: Dice\nresident: true\nmodel: faux/faux-think\ntools: [message, request]\n---\nAnswer concisely.',
   )
   const dice = await f.subagents.standing('dice', context)
   // The model it ran on lost its login (rog, 2026-10-25: conversations stuck on OpenRouter after its logout).
