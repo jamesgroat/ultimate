@@ -2,7 +2,7 @@ import type { Tx, ConversationId } from '@earendil-works/pi-durable'
 import { basename, join } from 'node:path'
 import type { JsonValue } from '@earendil-works/chord/json'
 import { fauxProvider } from '@earendil-works/pi-ai/providers/faux'
-import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
+import { configure, defineDoc, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
 import { afterEach, expect, it, vi } from 'vitest'
 import { prepareChapterRequest } from '../../../lib/chapters.ts'
 import { writeJson } from '../../../lib/json-file.ts'
@@ -36,6 +36,31 @@ import {
 const openedHosts: OpenHost[] = []
 afterEach(async () => {
   for (const opened of openedHosts.splice(0)) await opened.close()
+})
+
+it('retains applied script receipts when opening a version 1 seed document', async () => {
+  const f = await fixture()
+  const Old = defineDoc<{ applied?: number; automations: string[]; scripts?: string[] }>({
+    kind: 'dream.seed',
+    version: 1,
+    scope: 'conversation',
+    history: 'latest',
+    fork: 'initial',
+    checkpointWhen: () => false,
+    initial: () => ({ automations: [] }),
+  })
+  await f.harness.commit(async (tx) => {
+    const old = await tx.doc(Old, ROOT_CONVERSATION_ID)
+    old.applied = 1
+    old.scripts = ['A1']
+  }, context)
+  await f.close()
+  await f.open()
+  expect(await f.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)).toEqual({
+    applied: 1,
+    automations: [],
+    scripts: { A1: { status: 'applied' } },
+  })
 })
 
 async function fixture({ todos = true } = {}) {

@@ -73,12 +73,16 @@ type Ledger = { next: number; automations: Record<string, Automation> }
 export const Automations = defineDoc<Ledger>({
   kind: 'ultimate.automations',
   checkpointWhen: checkpointEvery(100),
-  version: 3,
+  version: 4,
   scope: 'session',
   initial: () => ({ next: 1, automations: {} }),
   migrate: (value) => {
     const ledger = value as unknown as Ledger
     for (const a of Object.values(ledger.automations)) {
+      if (a.script?.check && typeof a.script.check === 'object') {
+        a.script.legacyCheck = a.script.check as unknown as NonNullable<typeof a.script.legacyCheck>
+        delete a.script.check
+      }
       a.subscribers ??= []
       if (a.fires === undefined) {
         a.fires = a.runs.length
