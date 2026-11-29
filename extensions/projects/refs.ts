@@ -14,6 +14,8 @@ export type RunningProject = {
   offline?: boolean
   /** The instance this page shows. */
   current: boolean
+  /** Its status could not be read; live counts are absent, not zero. */
+  unavailable?: true
   /**
    * Its `origin` on GitHub, `<owner>/<repo>` as GitHub spells it, with its visibility when `gh` knew it; absent off
    * GitHub and until the first read finished.
