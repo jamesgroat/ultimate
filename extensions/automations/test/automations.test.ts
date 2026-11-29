@@ -723,75 +723,88 @@ it('opens a version 3 ledger without treating historical check results as task i
   expect(reopened.script?.legacyCheck).toEqual({ at: 1, ms: 2, result: 'fired', fired: 1 })
 })
 
-it('settles a legacy in-flight scheduled check without replay and waits for its next tick', async () => {
-  const f = await fixture()
-  f.opened.harness.hold()
-  const OldScheduler = defineTask<{ id: string }, { phase: 'check'; until: number }, null>({
-    name: 'ultimate.automation-scheduler',
-    version: 1,
-    initial: () => ({ phase: 'check', until: Date.now() }),
-    phases: {
-      check: async () => {
-        throw new Error('Legacy check must not replay')
+it.each([false, true])(
+  'settles a legacy in-flight scheduled check without replay (once=%s)',
+  async (once) => {
+    const f = await fixture()
+    f.opened.harness.hold()
+    const OldScheduler = defineTask<{ id: string }, { phase: 'check'; until: number }, null>({
+      name: 'ultimate.automation-scheduler',
+      version: 1,
+      initial: () => ({ phase: 'check', until: Date.now() }),
+      phases: {
+        check: async () => {
+          throw new Error('Legacy check must not replay')
+        },
       },
-    },
-    abort: async (_task, runtime, ctx) => {
-      await runtime.commit(() => ({ status: 'terminal', outcome: { status: 'aborted' } }), ctx)
-    },
-  })
-  f.prepared.registry.install(defineExtension({ name: 'automations', tasks: [OldScheduler] }))
-  const Old = defineDoc<{ next: number; automations: Record<string, JsonObject> }>({
-    kind: 'ultimate.automations',
-    version: 3,
-    scope: 'session',
-    checkpointWhen: () => false,
-    initial: () => ({ next: 1, automations: {} }),
-  })
-  const legacyCheck = { at: Date.now(), result: 'running' }
-  await f.opened.harness.commit(async (tx) => {
-    const scheduler = await tx.createTask(
-      OldScheduler,
-      { id: 'A1' },
-      {
-        ownership: { kind: 'conversation' },
-        conversationId: f.opened.root.id,
-        background: true,
+      abort: async (_task, runtime, ctx) => {
+        await runtime.commit(() => ({ status: 'terminal', outcome: { status: 'aborted' } }), ctx)
       },
-    )
-    const ledger = await tx.doc(Old)
-    ledger.next = 2
-    ledger.automations.A1 = {
-      id: 'A1',
-      name: 'Legacy check',
-      enabled: true,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      subscribers: ['@ultimate'],
-      schedule: { kind: 'every', ms: 86_400_000 },
-      nextAt: Date.now(),
-      scheduler,
-      runs: [],
-      fires: 0,
-      script: {
-        ask: 'Check local fixture',
-        once: false,
-        conversationId: f.opened.root.id,
-        state: 'running',
-        check: legacyCheck,
-      },
+    })
+    f.prepared.registry.install(defineExtension({ name: 'automations', tasks: [OldScheduler] }))
+    const Old = defineDoc<{ next: number; automations: Record<string, JsonObject> }>({
+      kind: 'ultimate.automations',
+      version: 3,
+      scope: 'session',
+      checkpointWhen: () => false,
+      initial: () => ({ next: 1, automations: {} }),
+    })
+    const legacyCheck = { at: Date.now(), result: 'running' }
+    await f.opened.harness.commit(async (tx) => {
+      const scheduler = await tx.createTask(
+        OldScheduler,
+        { id: 'A1' },
+        {
+          ownership: { kind: 'conversation' },
+          conversationId: f.opened.root.id,
+          background: true,
+        },
+      )
+      const ledger = await tx.doc(Old)
+      ledger.next = 2
+      ledger.automations.A1 = {
+        id: 'A1',
+        name: 'Legacy check',
+        enabled: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        subscribers: ['@ultimate'],
+        schedule: { kind: 'every', ms: 86_400_000 },
+        nextAt: Date.now(),
+        scheduler,
+        runs: [],
+        fires: 0,
+        script: {
+          ask: 'Check local fixture',
+          once,
+          conversationId: f.opened.root.id,
+          state: 'running',
+          check: legacyCheck,
+        },
+      }
+    }, context)
+    f.prepared.registry.install(f.extension)
+    await f.reopen()
+    await until(async () => {
+      const record = (await f.records())[0]
+      return once ? record?.enabled === false : (record?.nextAt ?? 0) > Date.now()
+    })
+    const migrated = (await f.records())[0]
+    expect(migrated.enabled).toBe(!once)
+    expect(migrated.script?.state).toBe(once ? 'stopped' : 'running')
+    if (once) {
+      expect(migrated.nextAt).toBeUndefined()
+      expect(migrated.scheduler).toBeUndefined()
+      expect(migrated.script?.error).toBe(
+        'legacy check settled without replay after core upgrade; resume to continue',
+      )
     }
-  }, context)
-  f.prepared.registry.install(f.extension)
-  await f.reopen()
-  await until(async () => ((await f.records())[0]?.nextAt ?? 0) > Date.now())
-  const migrated = (await f.records())[0]
-  expect(migrated.enabled).toBe(true)
-  expect(migrated.script?.state).toBe('running')
-  expect(migrated.script?.check).toBeUndefined()
-  expect(migrated.script?.legacyCheck).toEqual(legacyCheck)
-  expect(migrated.fires).toBe(0)
-  expect(migrated.runs).toEqual([])
-})
+    expect(migrated.script?.check).toBeUndefined()
+    expect(migrated.script?.legacyCheck).toEqual(legacyCheck)
+    expect(migrated.fires).toBe(0)
+    expect(migrated.runs).toEqual([])
+  },
+)
 
 it('preserves the next interval fire on rename, even when the same schedule is supplied', async () => {
   const f = await fixture()
