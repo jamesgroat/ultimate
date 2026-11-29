@@ -33,6 +33,7 @@ import {
   cn,
   errorMessage,
   keepLast,
+  Provided,
   showSurface,
   switchConversation,
   ROOT,
@@ -54,7 +55,8 @@ import { CommentedDiff } from './file-diff.solid.tsx'
 import type { Writing } from './file-diff.solid.tsx'
 import { Footer } from './footer.solid.tsx'
 import { excerptFor } from './lines.web.ts'
-import { useSpec, useTarget } from './link.solid.tsx'
+import { SourcePicker } from './ui.solid.tsx'
+import { useSource, useSpec, useTarget } from './link.solid.tsx'
 import { setTarget } from './link-state.web.ts'
 import type { ReviewTarget } from './link-state.web.ts'
 import { Frame, Loading, Notice } from './parts.solid.tsx'
@@ -398,12 +400,17 @@ const layouts = [
   { name: 'unified', icon: Rows3Icon, label: 'Unified diff' },
 ] as const
 
-type Scope = { spec: string; conversation?: ConversationId }
+type Scope = { spec: string; conversation?: ConversationId; source?: string }
 
 export default function ReviewSurface() {
   const [spec, setSpec] = useSpec()
+  const [source, setSource] = useSource()
   const id = useConversationId()
-  const scope = createMemo(() => ({ spec: spec(), conversation: id() }))
+  const scope = createMemo(() =>
+    source() === undefined
+      ? { spec: spec(), conversation: id() }
+      : { spec: spec(), source: source() },
+  )
   const [sent, setSent] = createSignal<SendOutcome>()
   const [sending, setSending] = createSignal(false)
   return (
@@ -416,6 +423,10 @@ export default function ReviewSurface() {
           setSending={setSending}
           setSent={setSent}
           setSpec={setSpec}
+          selectSource={(next) => {
+            setSource(next)
+            setSpec('uncommitted')
+          }}
         />
       )}
     </Show>
@@ -424,6 +435,7 @@ export default function ReviewSurface() {
 
 function ReviewScope(props: {
   scope: Scope
+  selectSource: (source: string | undefined) => void
   sending: boolean
   sent?: SendOutcome
   setSending: (sending: boolean) => void
@@ -434,16 +446,43 @@ function ReviewScope(props: {
   const layout = () => (stored() === 'unified' ? 'unified' : 'split')
   const viewport = useViewport()
   const phone = () => viewport() === 'phone'
-  const args = () => ({ spec: props.scope.spec, conversation: props.scope.conversation })
+  const args = {
+    get spec() {
+      return props.scope.spec
+    },
+    get conversation() {
+      return props.scope.conversation
+    },
+    get source() {
+      return props.scope.source
+    },
+  }
   const diff = useAction(DiffAction, args, { conversation: ROOT, onError: keepLast })
-  const github = useGithubRepo()
-  const [drafts, update] = useDrafts(() => draftsKey(props.scope.spec, props.scope.conversation))
+  const nativeGithub = useGithubRepo()
+  const github = () => (props.scope.source === undefined ? nativeGithub() : data()?.github)
+  const [drafts, update] = useDrafts(() =>
+    draftsKey(props.scope.spec, props.scope.conversation, props.scope.source),
+  )
   const suggested = useAction(RecipientAction, args, { conversation: ROOT, onError: keepLast })
   const to = () => drafts().to ?? suggested.data()?.conversation
-  const data = createMemo(() => (diff.data()?.spec === props.scope.spec ? diff.data() : undefined))
+  const data = createMemo(() =>
+    diff.data()?.spec === props.scope.spec && diff.data()?.source === props.scope.source
+      ? diff.data()
+      : undefined,
+  )
+  const ready = () =>
+    !!data() &&
+    !diff.loading() &&
+    !diff.error() &&
+    !suggested.loading() &&
+    !suggested.error() &&
+    to() !== undefined
   const setSpec = (spec: string) => props.setSpec(spec)
   createEffect(
-    () => ({ next: diff.data()?.spec, requested: props.scope.spec }),
+    () => ({
+      next: diff.data()?.source === props.scope.source ? diff.data()?.spec : undefined,
+      requested: props.scope.spec,
+    }),
     ({ next, requested }) => {
       if (next && next !== requested) writingAs('app', () => setSpec(next))
     },
@@ -473,7 +512,7 @@ function ReviewScope(props: {
   }
   const send = async (source: Parameters<typeof writingAs>[0]) => {
     const conversation = to()
-    if (conversation === undefined) return
+    if (conversation === undefined || props.sending || !ready()) return
     const { comments, note } = drafts()
     const spec = props.scope.spec
     const files = parsed()
@@ -486,6 +525,7 @@ function ReviewScope(props: {
       const result = await api.action(SendAction, {
         conversation,
         spec,
+        source: props.scope.source,
         comments: comments.map(({ id: _id, ...comment }) => ({
           ...comment,
           excerpt: excerptFor(files.get(comment.file), comment),
@@ -511,7 +551,14 @@ function ReviewScope(props: {
     <Frame
       controls={
         <>
+          <div class="shrink-0">
+            <Provided
+              point={SourcePicker}
+              input={{ source: props.scope.source, select: props.selectSource }}
+            />
+          </div>
           <Selector
+            source={props.scope.source}
             conversation={props.scope.conversation}
             spec={props.scope.spec}
             title={data()?.title}
@@ -522,7 +569,7 @@ function ReviewScope(props: {
           />
           <Show when={totals()}>
             {(total) => (
-              <span class="shrink-0 font-mono text-[11.5px] text-muted-foreground">
+              <span class="shrink-0 font-mono text-[11.5px] text-muted-foreground max-md:hidden">
                 <span class="text-diff-add">+{total().additions}</span>{' '}
                 <span class="text-diff-del">−{total().deletions}</span>
                 <span class="max-md:hidden">
@@ -599,6 +646,7 @@ function ReviewScope(props: {
                   >
                     <Footer
                       drafts={drafts()}
+                      disabled={!ready()}
                       error={sentError()}
                       onSend={send}
                       sending={props.sending}

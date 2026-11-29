@@ -11,7 +11,8 @@ import { meansNone } from '../../lib/errors.shared.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { SubagentsApi } from '../subagents/api.ts'
 import { SubmissionLanded, WorkspacesApi } from '../workspaces/api.ts'
-import { checkReview, reviewText } from './comments.shared.ts'
+import { ReviewSources } from './api.ts'
+import { checkSource, checkReview, reviewText } from './comments.shared.ts'
 import { reviewDiff } from './diff.ts'
 import { DiffAction, RangesAction, RecipientAction, SendAction } from './refs.ts'
 import { ReviewCommentsEntry } from './entries.shared.ts'
@@ -137,6 +138,21 @@ const worktreeOf = (spec: string) => {
   return id === undefined ? undefined : parseConversationId(Number(id))
 }
 
+async function trustedSource(
+  host: ExtensionHost,
+  value: unknown,
+  spec?: string,
+  conversation?: unknown,
+) {
+  const source = checkSource(value)
+  if (source === undefined) return undefined
+  if (conversation !== undefined || (spec !== undefined && worktreeOf(spec) !== undefined))
+    throw new Error('source cannot be combined with a conversation checkout')
+  const provider = host.want(ReviewSources)
+  if (!provider) throw new Error('No Review source provider is enabled')
+  return { ...(await provider.resolve(source)), source, provider }
+}
+
 const known = (host: ExtensionHost, id: ConversationId) =>
   host.conversations().some((conversation) => conversation.id === id)
 
@@ -191,6 +207,17 @@ export const actions = {
     const input = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
     if (typeof input.spec !== 'string') throw new Error('Expected { spec }')
 
+    const source = await trustedSource(host, input.source, input.spec, input.conversation)
+    if (source) {
+      const diff = await reviewDiff(source.cwd, input.spec, {
+        target: async () => {
+          if (!source.base) throw new Error('No default base configured; enter an explicit range')
+          return source.base
+        },
+        signal,
+      })
+      return { ...diff, source: source.source, sourceLabel: source.label, github: source.github }
+    }
     const worktree = worktreeOf(input.spec)
     const cwd = await sourceCheckout(host, worktree ?? conversationOf(input.conversation))
     const shown =
@@ -207,13 +234,23 @@ export const actions = {
     const branchGoneWithoutLanding = shown === 'uncommitted'
     return branchGoneWithoutLanding ? diff : { ...diff, spec: input.spec }
   }),
-  ranges: implementAction(RangesAction, (args, { host }) => {
+  ranges: implementAction(RangesAction, async (args, { host }) => {
     const input = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+    const source = await trustedSource(host, input.source, undefined, input.conversation)
+    if (source) return source.provider.ranges(source.source)
     return ranges(host, conversationOf(input.conversation))
   }),
   recipient: implementAction(RecipientAction, async (args, { host }) => {
     const input = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
     if (typeof input.spec !== 'string') throw new Error('Expected { spec }')
+    const source = await trustedSource(host, input.source, input.spec, input.conversation)
+    if (source)
+      return {
+        conversation:
+          source.recipient !== undefined && known(host, source.recipient)
+            ? source.recipient
+            : await host.need(SubagentsApi).standing('ultimate', context),
+      }
     const cwd = await sourceCheckout(host, conversationOf(input.conversation))
     return { conversation: await recipient(host, input.spec, cwd) }
   }),
@@ -223,7 +260,9 @@ export const actions = {
     const id = typeof value === 'number' ? parseConversationId(value) : undefined
     if (id === undefined || !Number.isSafeInteger(id) || !known(host, id))
       throw new Error('conversation must be an existing conversation id')
-    const review = checkReview(args)
+    const checked = checkReview(args)
+    const source = await trustedSource(host, checked.source, checked.spec)
+    const review = source ? { ...checked, sourceLabel: source.label, cwd: source.cwd } : checked
     const conversation = await host.harness().conversation(id, context)
     if (!conversation) throw new Error(`No conversation #${id}`)
     const content = reviewText(review)

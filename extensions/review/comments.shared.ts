@@ -47,7 +47,7 @@ export function excerptOf(lines: readonly string[]) {
   return kept.join('\n')
 }
 
-export function draftsKey(spec: string, conversation?: ConversationId) {
+export function draftsKey(spec: string, conversation?: ConversationId, source?: string) {
   const escapedSpecWithoutHyphens = spec.replace(
     /[^A-Za-z0-9.]/g,
     (char) => `_${char.codePointAt(0)!.toString(16)}_`,
@@ -56,7 +56,7 @@ export function draftsKey(spec: string, conversation?: ConversationId) {
     escapedSpecWithoutHyphens.length <= UI_KEY_SPEC_LIMIT
       ? escapedSpecWithoutHyphens
       : `sha256-${sha256(spec)}`
-  return `drafts:${conversation ?? 'project'}:${name}`
+  return `drafts:${source === undefined ? (conversation ?? 'project') : `source-${sha256(source)}`}:${name}`
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -64,9 +64,17 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const line = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
+export function checkSource(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$/.test(value))
+    throw new Error('source must be an opaque review source id')
+  return value
+}
+
 export function checkReview(input: unknown): ReviewComments {
   if (!record(input)) throw new Error('Expected { spec, comments, note? }')
   const { spec, comments, note } = input
+  const source = checkSource(input.source)
   if (typeof spec !== 'string' || !spec.trim()) throw new Error('spec must be a non-empty string')
   if (!Array.isArray(comments) || comments.length === 0)
     throw new Error('comments must be a non-empty list')
@@ -92,7 +100,12 @@ export function checkReview(input: unknown): ReviewComments {
       throw new Error(`${at}.excerpt is larger than ${limits.excerptBytes / 1024} KB`)
     return { file, side, start, end, excerpt, text }
   })
-  return { spec, comments: checked, ...(note?.trim() ? { note: note.trim() } : {}) }
+  return {
+    spec,
+    comments: checked,
+    ...(note?.trim() ? { note: note.trim() } : {}),
+    ...(source === undefined ? {} : { source }),
+  }
 }
 
 const languages: Record<string, string> = {
@@ -154,8 +167,9 @@ const fenceLongerThanExcerptBackticks = (text: string) =>
 
 const plural = (count: number) => `${count} comment${count === 1 ? '' : 's'}`
 
-export function reviewText({ spec, comments, note }: ReviewComments) {
+export function reviewText({ spec, comments, note, sourceLabel, cwd }: ReviewComments) {
   const parts = [`Review of ${code(spec)} (${plural(comments.length)})`]
+  if (sourceLabel && cwd) parts.push(`Source: ${code(sourceLabel)}\nCheckout: ${code(cwd)}`)
   if (note) parts.push(note)
   for (const comment of comments) {
     const quote = fenceLongerThanExcerptBackticks(comment.excerpt)
