@@ -54,6 +54,12 @@ export type Automation = {
     once: boolean
     timeout?: number
     check?: TaskId
+    legacyCheck?: {
+      at: number
+      ms?: number
+      result: 'running' | 'quiet' | 'fired' | 'failed' | 'stopped'
+      fired?: number
+    }
     secrets?: string[]
     to?: string
     profileFromManifest?: true
