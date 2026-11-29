@@ -16,6 +16,9 @@ import {
 import { agentMark, agentTitle } from './mark-style.web.ts'
 import { MarksDoc, OverviewDoc } from './refs.ts'
 
+/** The feature colour used by native conversation and remote source chips. */
+export { featureHue } from '../../lib/conversation-ref.web.ts'
+
 /** A working conversation's phase `word` and whether it is only `waiting` on its subagents. */
 export { ConversationPhase } from './points.web.ts'
 /** The plan task a conversation works on. Use its `title` and render its chip through `ConversationTaskChip`. */

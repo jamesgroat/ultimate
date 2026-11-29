@@ -1,5 +1,5 @@
 import { settle } from '@ui-sdk/core/testing'
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { renderSolid } from '../../../../test/web/solid-dom-setup.ts'
 
@@ -18,26 +18,34 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
 import { registry } from '../../../../web/src/sdk/client.ts'
 import { ExtensionName } from '../../../../web/src/sdk/solid.ts'
 import { provide } from '../../../../web/src/sdk/types.ts'
-import { InboxItems } from '../../points.web.ts'
+import { Waiting } from '../../ui.solid.tsx'
+import { InboxFreshness, InboxItems } from '../../points.web.ts'
 import { WaitingBadge } from '../../surface.solid.tsx'
 import { TodoList } from '../../../todos/panel.solid.tsx'
 
 it('shows a failing item provider as an inline error card on the badge and the To-dos panel', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  const [broken, setBroken] = createSignal(true)
   await registry.setLoaders({
     'extensions/inbox/web.solid.tsx': async () => ({ default: {} }),
     'extensions/broken/web.solid.tsx': async () => ({
       default: {
         provides: [
           provide(InboxItems, () => () => {
-            throw new Error('items broke')
+            if (broken()) throw new Error('items broke')
+            return []
           }),
         ],
       },
     }),
   })
+  const Status = () => {
+    const { status } = Waiting()
+    return <output data-status={status().state}>{status().text}</output>
+  }
   const container = renderSolid(() => (
     <>
+      <Status />
       <div data-part="badge">
         <WaitingBadge />
       </div>
@@ -54,4 +62,24 @@ it('shows a failing item provider as an inline error card on the badge and the T
     expect(
       container.querySelector(`[data-part="${part}"] [data-extension-error="broken"]`)?.textContent,
     ).toContain('items broke')
+  expect(container.querySelector('[data-status]')?.getAttribute('data-status')).toBe('error')
+  expect(container.querySelector('[data-status]')?.textContent).toContain('waiting count unknown')
+  setBroken(false)
+  flush()
+  expect(container.querySelector('[data-status]')?.getAttribute('data-status')).toBe('loading')
+  expect(container.querySelector('[data-status]')?.textContent).not.toContain('source failed')
+  await registry.setLoaders({
+    'extensions/freshness/web.solid.tsx': async () => ({
+      default: {
+        provides: [
+          provide(InboxFreshness, () => () => {
+            throw new Error('freshness broke')
+          }),
+        ],
+      },
+    }),
+  })
+  flush()
+  await settle()
+  expect(container.querySelector('[data-status]')?.getAttribute('data-status')).toBe('error')
 })

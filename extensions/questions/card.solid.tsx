@@ -1,3 +1,4 @@
+import type { MarkdownOrigin } from '@/components/markdown/source.ts'
 import type { JSX } from '@solidjs/web'
 import { MessageCircleQuestion } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
@@ -55,7 +56,35 @@ export const CardActions: Point<{ message: Message }, JSX.Element> = {
   point: 'questions.card-actions',
 }
 
+export function useForgetQuestionCards() {
+  const [, setCards] = useUiState<Record<string, CardState>>(CARDS_KEY, {})
+  return (settled: (identity: string) => boolean) => {
+    writingAs('app', () =>
+      setCards((old) => {
+        const kept = Object.entries(old).filter(([identity]) => !settled(identity))
+        return kept.length === Object.keys(old).length ? old : Object.fromEntries(kept)
+      }),
+    )
+  }
+}
+
+export type MessageQuestionsTransport = {
+  answer: (
+    args: Reply & { messageId: number },
+    options?: { keepalive?: boolean },
+  ) => Promise<unknown>
+  dismiss: (args: { messageId: number }) => Promise<unknown>
+}
+
+const localTransport: MessageQuestionsTransport = {
+  answer: (args, options) => api.action(AnswerAction, args, options),
+  dismiss: (args) => api.action(DismissAction, args),
+}
+
 type CardProps = {
+  identity?: string
+  origin?: MarkdownOrigin
+  transport?: MessageQuestionsTransport
   message: Message
   keys?: boolean
   class?: string
@@ -97,7 +126,9 @@ const Key = (props: { children: string; class?: string }) => (
 
 function AnswerCard(props: CardProps & { id: number }) {
   const questions = createMemo(() => openQuestions(props.message))
-  const card = () => cardKey(props.id)
+  const card = () => props.identity ?? cardKey(props.id)
+  const labelId = () => props.identity ?? props.id
+  const transport = () => props.transport ?? localTransport
   const [cards, setCards] = useUiState<Record<string, CardState>>(CARDS_KEY, {})
   const state = createMemo(() => cardOf(cards(), card(), questions()))
   const change = (edit: (old: CardState) => CardState, unrecorded = false) => {
@@ -109,10 +140,11 @@ function AnswerCard(props: CardProps & { id: number }) {
   }
   const answerRequest = () => {
     const id = props.id
+    const initialTransport = transport()
     return (
       props.answerWith ??
       ((reply: Reply, keepalive?: boolean) =>
-        api.action(AnswerAction, { messageId: id, ...reply }, { keepalive }))
+        initialTransport.answer({ messageId: id, ...reply }, { keepalive }))
     )
   }
   const [busy, setBusy] = createSignal(false)
@@ -131,17 +163,18 @@ function AnswerCard(props: CardProps & { id: number }) {
   }
   const Actions = (controls: { disabled: boolean; class?: string }) => (
     <>
-      <Show when={props.withActions !== false}>
+      <Show when={props.withActions !== false && !props.identity && !props.transport}>
         <Provided point={CardActions} input={{ message: props.message }} last />
       </Show>
       <Button
-        aria-label={`Dismiss message ${props.id}`}
+        aria-label={`Dismiss message ${labelId()}`}
         variant="ghost"
         size="sm"
         disabled={controls.disabled}
         onClick={() => {
           const messageId = props.id
-          return run(() => api.action(DismissAction, { messageId }))
+          const target = transport()
+          return run(() => target.dismiss({ messageId }))
         }}
         title="Close it without an answer; the agent gets a note"
         class={controls.class}
@@ -335,7 +368,7 @@ function AnswerCard(props: CardProps & { id: number }) {
     const off = keys.map((key) =>
       registerShortcut(key, () => choose(key), {
         when: reachable,
-        description: `Choose ${key} on message ${props.id}`,
+        description: `Choose ${key} on message ${labelId()}`,
       }),
     )
     return () => off.forEach((release) => release())
@@ -345,7 +378,7 @@ function AnswerCard(props: CardProps & { id: number }) {
     () => ({
       when,
       allowInInput,
-      description: `${description} on message ${props.id}`,
+      description: `${description} on message ${labelId()}`,
     })
   useShortcut('u', undo, named(undoing, 'Undo the answer'))
   const inComposerOrPage = () => {
@@ -407,9 +440,9 @@ function AnswerCard(props: CardProps & { id: number }) {
           accepts={{ images: false }}
           disabled={busy()}
           draft={undefined}
-          label={`Your answer to message ${props.id}`}
+          label={`Your answer to message ${labelId()}`}
           minimal
-          name={`the answer to message ${props.id}`}
+          name={`the answer to message ${labelId()}`}
           onSubmit={answerText}
           onUploading={uploadingIn('answer')}
           onValue={(text) => change((old) => ({ ...old, text }), true)}
@@ -420,7 +453,7 @@ function AnswerCard(props: CardProps & { id: number }) {
       </div>
       <Actions disabled={busy()} />
       <Button
-        aria-label={`${props.sendLabel ?? 'Send'}: answer to message ${props.id}`}
+        aria-label={`${props.sendLabel ?? 'Send'}: answer to message ${labelId()}`}
         size="sm"
         type="submit"
         disabled={!state().text.trim() || busy() || uploading()}
@@ -466,7 +499,8 @@ function AnswerCard(props: CardProps & { id: number }) {
                 <QuestionItem
                   question={question()}
                   index={index}
-                  messageId={props.id}
+                  messageId={labelId()}
+                  origin={props.origin}
                   draft={drafts()[index]}
                   current={index === current()}
                   disabled={disabled()}
@@ -487,9 +521,9 @@ function AnswerCard(props: CardProps & { id: number }) {
             accepts={{ images: false }}
             disabled={disabled()}
             draft={undefined}
-            label={`A note to send with your answer to message ${props.id}`}
+            label={`A note to send with your answer to message ${labelId()}`}
             minimal
-            name={`the note to message ${props.id}`}
+            name={`the note to message ${labelId()}`}
             onKeyDown={(event) => {
               if (event.key !== 'Escape') return false
               event.preventDefault()
@@ -551,7 +585,7 @@ function AnswerCard(props: CardProps & { id: number }) {
           <span class="ml-auto flex flex-wrap items-center justify-end gap-1.5">
             <Actions disabled={disabled()} class="max-md:h-11" />
             <SendButton
-              messageId={props.id}
+              messageId={labelId()}
               phase={phase()}
               disabled={(!locked() && !ready().length && !note().trim()) || busy() || uploading()}
               label={sendLabel()}

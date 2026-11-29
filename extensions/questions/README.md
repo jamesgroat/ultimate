@@ -5,6 +5,13 @@ declared. Nothing is extracted into cards. A card-less message reuses messages' 
 nudge; final prose to the user is checked too. At most one nudge per run asks the agent to send a typed card or stop
 asking. Quoted examples are excluded, and final prose already covered by an open card needs no correction.
 
+`MessageQuestions` also supports remote cards: supply a namespaced `identity` for draft and control names,
+`transport.answer` and `transport.dismiss` for the source instance, and `origin` for source-scoped option previews.
+Remote cards never invoke local card-action providers. `useForgetQuestionCards()` removes only identities the caller
+confirms settled; the local sweep only clears `message:` identities. Without overrides local behavior is unchanged.
+Source-scoped Markdown resolves links/images against the source, omits raw HTML and loopback resources, and never
+runs local link, inline-code or code-block renderers on another instance's content.
+
 ```ts
 type Question = {
   text: string

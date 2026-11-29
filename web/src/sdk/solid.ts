@@ -224,7 +224,7 @@ export { useToolDuration } from '../app/tool-call.solid.tsx'
  * The values every provider gives for `point`, in discovery order. A provider that throws shows its inline error card
  * in `failures`, an element the caller places, when given.
  */
-export { useAllProvided } from './contribution.solid.tsx'
+export { useAllProvided, useAllProvidedStatus } from './contribution.solid.tsx'
 /** The value the last provider in discovery order gives for `point`; `failures` as above. */
 export { useProvided } from './contribution.solid.tsx'
 /** Building blocks of surfaces; see docs/extensions/surfaces.md. */

@@ -15,6 +15,13 @@ with `conversation` the row names it and the pane offers **Open in branch**. Eve
 sidebar row and the To-dos' "For you" row too: they all read `Waiting` from `ui.solid.tsx`. A provider that throws is left
 out behind its inline error card. Items are entries keyed by string; a question's key is `message:<id>`.
 
+`ui.solid.tsx` exports `InboxFreshness`, `InboxStatus`, `InboxSourceChip` and `inboxCount`.
+Async item providers supply freshness `{ state: 'complete' | 'loading' | 'partial' | 'error', text? }`.
+`Waiting().status` aggregates these with local Messages readiness, with error taking precedence over partial and loading.
+Incomplete counts show `N+` or `?` at zero, and never an all-clear; app badges use an unnumbered indicator.
+Source-chip providers receive the native entry (`key`, `at`, `message` or `item`) as reactive Solid props.
+Remote items omit `conversation`, so remote numeric IDs never resolve against local conversations.
+
 ## Surface (`web.solid.tsx`)
 
 - **List**: one row per item, the asking branch's feature chip and `#id` as the sidebar draws them, a `preview` tag

@@ -1,14 +1,16 @@
+import type { ConversationId } from '@earendil-works/pi-durable'
 import { settle } from '@ui-sdk/core/testing'
 import { createAgent } from '@ui-sdk/solid/agent'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { ExtensionName } from '@/sdk/solid'
+import { InboxSourceChip } from '../../ui.solid.tsx'
+import { ExtensionName, provide } from '@/sdk/solid'
 import { SOURCE_HEADER } from '../../../../shared/protocol.ts'
 import type { UiUpdateRequest } from '../../../../shared/protocol.ts'
 import { expectDistinctAgentNames } from '../../../../test/web/agent-names.ts'
 import type { FakeSource } from '../../../../test/web/fake-source.ts'
 import { renderSolid } from '../../../../test/web/solid-dom-setup.ts'
-import type { Row } from '../../items.web.ts'
+import type { Entry } from '../../items.web.ts'
 import { List } from '../../list.solid.tsx'
 
 const harness = vi.hoisted(() => ({
@@ -16,6 +18,7 @@ const harness = vi.hoisted(() => ({
   writes: [] as { key: string; value: unknown; source: string | null }[],
 }))
 vi.mock('../../../../web/src/sdk/client.ts', async () => {
+  const { createRegistry } = await import('../../../../web/src/sdk/registry.ts')
   const { createStore } = await import('../../../../web/src/sdk/store.ts')
   const { createApi } = await import('../../../../web/src/sdk/api.ts')
   const { createUiState } = await import('../../../../web/src/sdk/ui-state.ts')
@@ -38,10 +41,10 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
     fetch,
   })
   const api = createApi(store, { fetch })
-  return { store, api, uiState: createUiState(api.updateUi) }
+  return { store, api, registry: createRegistry(), uiState: createUiState(api.updateUi) }
 })
 
-import { store, uiState } from '../../../../web/src/sdk/client.ts'
+import { registry, store, uiState } from '../../../../web/src/sdk/client.ts'
 
 const agent = createAgent()
 
@@ -51,22 +54,36 @@ it('records the agent selecting the right one of two same-title questions', asyn
   store.start()
   onTestFinished(() => store.stop())
   harness.sources[0].open()
-  const rows: Row[] = [12, 13].map((id) => ({
+  const entries: Entry[] = [12, 13].map((id) => ({
     key: `message:${id}`,
     at: 100 * id,
-    message: id,
-    tag: 'question',
-    title: 'Renew the cert',
+    message: {
+      id,
+      at: 100 * id,
+      from: 69 as ConversationId,
+      to: 'user',
+      reply: true,
+      state: 'delivered',
+      text: 'Renew the cert',
+    },
   }))
+  await registry.setLoaders({
+    'extensions/source/web.solid.tsx': async () => ({
+      default: {
+        provides: [provide(InboxSourceChip, (props) => <span data-source>{props.key}</span>)],
+      },
+    }),
+  })
   const container = renderSolid(() => (
     <ExtensionName value="sidebar">
-      <List phone={false} rows={rows} />
+      <List phone={false} entries={entries} status={{ state: 'complete' }} />
     </ExtensionName>
   ))
   await settle()
   expect(container.querySelector('[aria-current="true"]')?.getAttribute('data-inbox-row')).toBe(
     '12',
   )
+  expect(container.querySelector('[data-source]')?.textContent).toBe('message:12')
   await expectDistinctAgentNames(agent)
   const row = agent
     .snapshot()
