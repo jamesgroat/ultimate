@@ -93,6 +93,20 @@ it('keeps a branch request open until explicit reply and never routes a user fin
   homes.push(userHome)
   const ultimateRoot = await sourceCopy(userHome)
   const a = await ultimate(userHome, ultimateRoot, 'branch-runtime')
+  const settledMessageFlow = async () => {
+    const noMessageTasks = () =>
+      a.server.harness.commit(async (tx) => {
+        for (const kind of ['board.route', 'board.delivery', 'board.settle'])
+          for (const status of ['pending', 'running', 'waiting', 'sleeping', 'completing'] as const)
+            if ((await tx.scanTasks({ kind, status }, 1)).items.length) return false
+        return true
+      }, context)
+    await until(async () => {
+      if (!(await noMessageTasks())) return false
+      await a.server.harness.waitForIdle(context)
+      return noMessageTasks()
+    })
+  }
   const standing = (await a.server.harness.conversation(a.agent, context))!
   const prompt = `ASKSTANDING ${a.agent}`
   await (
@@ -157,14 +171,14 @@ it('keeps a branch request open until explicit reply and never routes a user fin
       context,
     )
   ).wait(context)
-  await a.server.harness.waitForIdle(context)
+  await settledMessageFlow()
   const before = (await branch.context(context)).entries.filter(
     (entry) => entry.kind === 'pi.assistant',
   ).length
   await (
     await standing.submit({ type: 'input', content: 'Unrelated user question' }, context)
   ).wait(context)
-  await a.server.harness.waitForIdle(context)
+  await settledMessageFlow()
   expect(
     (await branch.context(context)).entries.filter((entry) => entry.kind === 'pi.assistant'),
   ).toHaveLength(before)
@@ -177,17 +191,35 @@ it('keeps a branch request open until explicit reply and never routes a user fin
       context,
     )
   ).wait(context)
-  await a.server.harness.waitForIdle(context)
-  const afterGuidance = (await branch.context(context)).entries.filter(
-    (entry) => entry.kind === 'pi.assistant',
-  ).length
+  await settledMessageFlow()
+  const guidanceEntries = (await branch.context(context)).entries
+  const afterGuidance = guidanceEntries.filter((entry) => entry.kind === 'pi.assistant').length
+  const pendingAtGuidance = (await a.server.harness.inspect(context)).tasks
+    .filter(({ record }) => record.kind.startsWith('board.'))
+    .map(({ record }) => ({ id: record.id, kind: record.kind, input: record.input }))
+  console.log('pending after settled message flow', JSON.stringify(pendingAtGuidance))
   await (
     await standing.submit({ type: 'input', content: 'Another unrelated user question' }, context)
   ).wait(context)
-  await a.server.harness.waitForIdle(context)
-  expect(
-    (await branch.context(context)).entries.filter((entry) => entry.kind === 'pi.assistant'),
-  ).toHaveLength(afterGuidance)
+  await settledMessageFlow()
+  const afterEntries = (await branch.context(context)).entries
+  expect({
+    assistantCount: afterEntries.filter((entry) => entry.kind === 'pi.assistant').length,
+    pendingAtGuidance,
+    extraEntries: afterEntries
+      .filter((entry) => entry.id > guidanceEntries.at(-1)!.id)
+      .map((entry) => ({
+        id: entry.id,
+        kind: entry.kind,
+        data: entry.data,
+        input: entry.input,
+        model: entry.model?.map((message) => ({
+          role: message.role,
+          text: textOf(message.content),
+        })),
+      })),
+  }).toMatchObject({ assistantCount: afterGuidance })
+  expect(afterEntries.filter((entry) => entry.kind === 'pi.assistant')).toHaveLength(afterGuidance)
 })
 
 it('keeps a runtime request open through final prose and one-way progress until explicit reply', async () => {
