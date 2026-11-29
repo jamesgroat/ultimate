@@ -55,6 +55,15 @@ async function ultimate(userHome: string, ultimateRoot: string, name: string) {
         stopReason: 'toolUse',
       })
     const request = /Agent request (\d+)/.exec(text)
+    if (last.role === 'user' && command.startsWith('ASKSTANDING ') && request)
+      return fauxAssistantMessage(
+        [
+          fauxToolCall('codemode', {
+            code: `await tools.request({ id: ${Number(request[1])}, action: 'reply', text: 'Branch started' }); return await tools.message({ to: '#${Number(command.slice(12))}', text: 'FINALONLY branch request' })`,
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      )
     if (last.role === 'user' && request && !text.includes('FINALONLY'))
       return fauxAssistantMessage(
         [
@@ -85,7 +94,7 @@ it('keeps a branch request open until explicit reply and never routes a user fin
   const ultimateRoot = await sourceCopy(userHome)
   const a = await ultimate(userHome, ultimateRoot, 'branch-runtime')
   const standing = (await a.server.harness.conversation(a.agent, context))!
-  const prompt = `TELL return await tools.message({ to: '#${a.agent}', text: 'FINALONLY branch request' })`
+  const prompt = `ASKSTANDING ${a.agent}`
   await (
     await standing.submit(
       {
@@ -95,11 +104,29 @@ it('keeps a branch request open until explicit reply and never routes a user fin
       context,
     )
   ).wait(context)
-  await until(async () =>
-    (await a.log()).some(
-      (m) => m.to === a.agent && m.reply && m.text === 'FINALONLY branch request',
-    ),
+  const created = (await standing.context(context)).entries.findLast(
+    (entry) => entry.kind === 'pi.tool-result',
   )
+  expect(textOf(created?.model?.[0]?.content)).toContain('started')
+  const started = (await a.log()).find(
+    (message) => message.from === a.agent && message.reply && typeof message.to === 'number',
+  )!
+  await until(
+    async () => (await a.log()).find((message) => message.id === started.id)?.state !== 'sent',
+  )
+  const startedBranch = (await a.server.harness.conversation(
+    started.to as ConversationId,
+    context,
+  ))!
+  await startedBranch.waitForIdle(context)
+  expect({
+    request: (await a.log()).find(
+      (message) => message.to === a.agent && message.text === 'FINALONLY branch request',
+    ),
+    toolResults: (await startedBranch.context(context)).entries
+      .filter((entry) => entry.kind === 'pi.tool-result')
+      .map((entry) => entry.model),
+  }).toMatchObject({ request: expect.anything() })
   await a.server.harness.waitForIdle(context)
   const request = (await a.log()).find(
     (m) => m.to === a.agent && m.text === 'FINALONLY branch request',
