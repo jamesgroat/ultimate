@@ -99,6 +99,7 @@ import { capture } from '../../../dictation/capture.web.ts'
 import { DictationShortcuts } from '../../../dictation/routing.solid.tsx'
 import {
   composeIn,
+  composingIn,
   dock,
   playerState,
   sendTyped,
@@ -469,37 +470,63 @@ it('shows local speech loading and retry, clearing only its own speech error', a
   speech.stop()
 })
 
-it('X stops the owned playback', async () => {
-  renderSolid(() => (
-    <ExtensionName value="side-chat">
-      <SideChatOverlay />
-    </ExtensionName>
-  ))
-  await root({ sessions: { [ultimate]: { id: fork, startedAt: 1 } } })
-  setSideChatOpen(true)
-  await settle()
-  await sendTyped('Say something')
-  const turn = harness.actions.find((call) => call.name === 'turn')!.args as { key: string }
-  harness.server!.of(fork)!.send('view', {
-    conversation: { id: fork },
-    docs: {},
-    entries: [
-      { id: 8, kind: 'side-chat.turn', data: { ...turn, text: 'Say something', route: 'text' } },
-      {
-        id: 9,
-        kind: 'pi.assistant',
-        model: [{ role: 'assistant', content: [{ type: 'text', text: 'Here it is.' }] }],
-      },
-    ],
-  } as unknown as StreamedView)
-  await settle()
-  expect(playerState()).toMatchObject({ key: turn.key, playing: true })
-  expect(await agent.act({ steps: [{ ref: 'Close side chat', action: 'press' }] })).toMatchObject({
-    ok: true,
-  })
-  expect(dock.open()).toBe(false)
-  expect(speech.state.get()).toMatchObject({ playing: false, paused: false })
-})
+it.each(['X', 'main click'])(
+  '%s parks the same session and stops the owned playback',
+  async (via) => {
+    const view = renderSolid(() => (
+      <ExtensionName value="side-chat">
+        <div data-ui="conversation">
+          <p data-main-transcript>main transcript</p>
+          <div data-composer-target="conversation">
+            <textarea aria-label="Main prompt" />
+          </div>
+        </div>
+        <SideChatOverlay />
+      </ExtensionName>
+    ))
+    await root({ sessions: { [ultimate]: { id: fork, startedAt: 1 } } })
+    setSideChatOpen(true)
+    await settle()
+    await sendTyped('Say something')
+    const turn = harness.actions.find((call) => call.name === 'turn')!.args as { key: string }
+    harness.server!.of(fork)!.send('view', {
+      conversation: { id: fork },
+      docs: {},
+      entries: [
+        { id: 8, kind: 'side-chat.turn', data: { ...turn, text: 'Say something', route: 'text' } },
+        {
+          id: 9,
+          kind: 'pi.assistant',
+          model: [{ role: 'assistant', content: [{ type: 'text', text: 'Here it is.' }] }],
+        },
+      ],
+    } as unknown as StreamedView)
+    await settle()
+    expect(playerState()).toMatchObject({ key: turn.key, playing: true })
+    const take = vi.spyOn(capture, 'take')
+    const closed =
+      via === 'X'
+        ? await agent.act({ steps: [{ ref: 'Close side chat', action: 'press' }] })
+        : (view.querySelector<HTMLElement>('[data-main-transcript]')!.click(), { ok: true })
+    expect(closed).toMatchObject({ ok: true })
+    expect(document.activeElement === view.querySelector('[aria-label="Main prompt"]')).toBe(
+      via === 'main click',
+    )
+    await settle()
+    expect(take).toHaveBeenCalledWith(sideChatSink)
+    take.mockRestore()
+    expect(dock.open()).toBe(false)
+    expect(speech.state.get()).toMatchObject({ playing: false, paused: false })
+    expect(composingIn()).toBe(fork)
+    const before = harness.actions.length
+    openSideChat()
+    await settle()
+    expect(composingIn()).toBe(fork)
+    expect(
+      harness.actions.slice(before).filter((call) => call.name === 'turn' || call.name === 'end'),
+    ).toEqual([])
+  },
+)
 
 it('a docked side chat pops out as the floating window when Panels switches away, and only X hides it', async () => {
   vi.stubGlobal('matchMedia', () => ({
@@ -542,6 +569,38 @@ it('a docked side chat pops out as the floating window when Panels switches away
   expect(view.querySelector('[data-side-chat-panel]')).toBeNull()
   expect(uiState.get('shell.panel')).toBe('todos')
   closePanel()
+  await uiState.flush()
+})
+
+it('clicking main leaves a docked side chat open and another source’s fork untouched', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(min-width: 1280px)',
+    addEventListener() {},
+    removeEventListener() {},
+  }))
+  const other = parseConversationId(91)
+  const view = renderSolid(() => (
+    <ExtensionName value="side-chat">
+      <div data-ui="conversation">
+        <p data-main-transcript>Main</p>
+      </div>
+      <SideChatOverlay />
+    </ExtensionName>
+  ))
+  await root({
+    sessions: { [ultimate]: { id: fork, startedAt: 1 }, 145: { id: other, startedAt: 2 } },
+  })
+  openSideChat(parseConversationId(ultimate))
+  await settle()
+  view.querySelector<HTMLElement>('[data-main-transcript]')!.click()
+  await settle()
+  expect(dock.open()).toBe(true)
+  expect(composingIn()).toBe(fork)
+  openSideChat(parseConversationId(145))
+  await settle()
+  expect(composingIn()).toBe(other)
+  expect(harness.actions.filter((call) => call.name === 'turn' || call.name === 'end')).toEqual([])
+  uiState.set('ext.side-chat.source', null)
   await uiState.flush()
 })
 

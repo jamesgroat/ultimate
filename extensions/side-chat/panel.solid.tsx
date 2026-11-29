@@ -712,6 +712,23 @@ export function SideChatOverlay() {
   onSettled(() => registerSideChatFallback(() => id() !== undefined || forkable() === true))
   const phone = () => viewport() === 'phone'
   const floating = () => sideChatOpen() && !docked() && inboxChat() === undefined
+  createEffect(floating, (active) => {
+    if (!active) return undefined
+    const park = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || event.target.closest('[data-side-chat-panel]'))
+        return
+      const main = event.target.closest('[data-ui="conversation"]')
+      if (!main) return
+      event.preventDefault()
+      event.stopPropagation()
+      hideSideChat()
+      main
+        .querySelector<HTMLTextAreaElement>('[data-composer-target="conversation"] textarea')
+        ?.focus()
+    }
+    document.addEventListener('click', park, true)
+    return () => document.removeEventListener('click', park, true)
+  })
   const [place, setPlace] = useExtensionUiState<{
     right: number
     bottom: number
