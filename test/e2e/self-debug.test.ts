@@ -104,6 +104,7 @@ it('terminates an isolated instance after its owner is SIGKILLed', async () => {
     const { pid, env } = JSON.parse(await readFile(environmentPath, 'utf8'))
     expect(pid).toBe(instance!.pid)
     for (const key of keys.slice(0, 4)) expect(env).not.toHaveProperty(key)
+    expect(env).not.toHaveProperty('ULTIMATE_CHROMIUM')
     expect(env).toMatchObject({
       ULTIMATE_HOME: instance!.home,
       ULTIMATE_PORT: '0',
@@ -112,7 +113,6 @@ it('terminates an isolated instance after its owner is SIGKILLed', async () => {
       ANTHROPIC_API_KEY: 'instance-test-key',
       HTTPS_PROXY: 'http://proxy.invalid:8080',
       NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/ca-certificates.crt',
-      ULTIMATE_CHROMIUM: '/instance-test/chromium',
     })
     const exited = once(owner, 'exit')
     owner.kill('SIGKILL')
