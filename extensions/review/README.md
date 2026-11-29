@@ -39,7 +39,18 @@ commit count here (DiffsHub stays as a small ↗ beside it), and a branch row's 
 Review those stay plain DiffsHub links. A kit control's handler emits as its writer, so an agent's open is recorded
 as the agent's.
 
-Actions (`refs.ts`):
+**Trusted repositories.** A project extension may implement `ReviewSources` from `api.ts` and provide the
+`SourcePicker` point from `ui.solid.tsx`. The provider owns the repository allowlist (for example, a project's
+`reviewRepositories.repositories` setting), checkout discovery and opaque source ids. Review resolves each selected
+id afresh for diffs, ranges, recipients and sending; browser paths and display metadata are never trusted.
+`source` is mutually exclusive with a conversation checkout or `uncommitted:<id>`. Without a selected source,
+conversation checkout behaviour is unchanged. Branch comparisons use the provider's explicit `base`; without one,
+enter a commit or explicit range. External commit trailers never select local recipients: the provider's known
+recipient or the primary agent is used. Source ids partition drafts and travel in `reviewSource` URLs and
+`review:open` events. Sent reviews include the freshly resolved label and checkout, and their comment links reopen
+the same source. The optional picker remains outside this extension.
+
+Actions (`refs.ts`); each accepts optional `source` to select the trusted provider instead of a conversation checkout:
 
 - `diff { spec, conversation? }` → `{ spec, kind, title, base?, head?, patch, files, truncated?, noRepository? }`.
   Runs in `conversation`'s checkout, else the project's; a folder that is no Git repository answers `noRepository` with

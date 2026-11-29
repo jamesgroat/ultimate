@@ -32,6 +32,10 @@ export type ReviewFile = {
 export type ReviewDiff = {
   /** The spec shown: as asked, or where a gone `branch:<name>` moved (its landing's range, else `uncommitted`). */
   spec: string
+  /** Trusted source metadata, absent for conversation checkouts. */
+  source?: string
+  sourceLabel?: string
+  github?: string
   kind: ReviewKind
   /** One line naming what is shown: `Uncommitted changes`, a commit's subject, `main...feature`. */
   title: string
@@ -60,37 +64,44 @@ export type ReviewRange = {
 }
 
 /**
- * `{ spec, conversation? }` → the diff of `spec` in conversation `conversation`'s checkout (its ready worktree, its
+ * `{ spec, conversation?, source? }` → with source, resolve the trusted provider's checkout and explicit base.
+ * Source and conversation checkout are mutually exclusive. Without source: the diff of `spec` in conversation `conversation`'s checkout (its ready worktree, its
  * repository, its cwd), or in the project's checkout with no conversation. A `branch:<name>` whose ref is gone shows its
  * latest landing, else `uncommitted`, and says so in `spec`. A checkout that is no Git repository answers with
  * `noRepository` and nothing to show. Throws on a spec or ref Git does not know as a commit, and on any part starting
  * with `-`.
  */
-export const DiffAction = actionRef<{ spec: string; conversation?: ConversationId }, ReviewDiff>(
-  'review',
-  'diff',
-)
+export const DiffAction = actionRef<
+  { spec: string; conversation?: ConversationId; source?: string },
+  ReviewDiff
+>('review', 'diff')
 /**
- * `{ conversation? }` → recent specs to choose from, read in conversation `conversation`'s checkout (the project's with
+ * `{ conversation?, source? }` → trusted provider choices when source is selected; otherwise recent specs to choose from, read in conversation `conversation`'s checkout (the project's with
  * none): uncommitted, open `ultimate/*` branches, landings and commits.
  */
-export const RangesAction = actionRef<{ conversation?: ConversationId } | null, ReviewRange[]>(
-  'review',
-  'ranges',
-)
+export const RangesAction = actionRef<
+  { conversation?: ConversationId; source?: string } | null,
+  ReviewRange[]
+>('review', 'ranges')
 /**
- * `{ spec, conversation? }` → the conversation a review of `spec` goes to by default: a branch's owner, a landing's
+ * `{ spec, conversation?, source? }` → the provider's known recipient or primary agent for a source; otherwise the conversation a review of `spec` goes to by default: a branch's owner, a landing's
  * submitter, the conversation a commit's `Ultimate-Conversation` trailer names, else the primary agent's.
  */
 export const RecipientAction = actionRef<
-  { spec: string; conversation?: ConversationId },
+  { spec: string; conversation?: ConversationId; source?: string },
   { conversation: ConversationId }
 >('review', 'recipient')
 /**
- * User only: `{ conversation, spec, comments, note? }` → one `review.comments` input into `conversation`, which wakes
- * or steers it like a typed message. Throws on an unknown conversation or a review over the limits in comments.ts.
+ * User only: `{ conversation, spec, comments, note?, source? }` → one `review.comments` input into `conversation`, which wakes
+ * or steers it like a typed message. Source metadata is freshly resolved, never accepted from the browser. Throws on an unknown conversation or a review over the limits in comments.ts.
  */
 export const SendAction = actionRef<
-  { conversation: ConversationId; spec: string; comments: ReviewComment[]; note?: string },
+  {
+    conversation: ConversationId
+    spec: string
+    comments: ReviewComment[]
+    note?: string
+    source?: string
+  },
   { conversation: ConversationId }
 >('review', 'send')
