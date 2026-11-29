@@ -30,7 +30,7 @@ its fold state in `ext.conversations.closedSections` (or `openedSections` for th
   Memory surface); folded, a brain and count beside the chevron open Memory instead.
 - **@ultimate**: `working`, `idle` or amber `N waiting on you` (its open questions to you), and the age of its latest
   message. It opens @ultimate through `subagents.standing {name: 'ultimate'}`, also before its conversation exists.
-- **Agents**: the lander first, with its **Landed · N** section right under it, then other standing agents by id.
+- **Agents**: one lander per source repository, labelled by folder with its full path on hover; one combined **Landed · N** section follows, then other standing agents by id.
   The lander shows `landing` or `idle`, `queue N` while submissions wait and the age of its latest landing; others
   `working` or `idle`. Standing rows are never concluded or hidden, show no summary and only offer Compact context.
   A branch started by a standing agent other than @ultimate sits under that agent in a **Branches · N** section
