@@ -91,9 +91,9 @@ export async function tell(
       m.remote.machine === (target.machine ?? self.machine) &&
       isOpen(m),
   )
-  if (openQuestionFromTarget)
+  if (reply && openQuestionFromTarget)
     throw new Error(
-      `Your answer to ${remoteLabel(openQuestionFromTarget.remote!)}'s message ${openQuestionFromTarget.id} is sent back automatically. Answer instead of telling.`,
+      `Use request { id: ${openQuestionFromTarget.id}, action: 'reply', text } to answer ${remoteLabel(openQuestionFromTarget.remote!)}. Final prose does not answer requests; reply: false sends only a note.`,
     )
   const remote = {
     project: target.name,

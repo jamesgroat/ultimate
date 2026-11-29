@@ -101,7 +101,7 @@ export async function send(
   const starter = parent ?? (await starterOf(host, from, ctx))
   if (input.to === 'user' && parent !== undefined)
     throw new Error(
-      `A subagent answers the conversation that started it: give your final answer, or message #${parent}.`,
+      `A worker or subagent messages only its parent (#${parent}), the conversation that started it. Answer agent requests with request {id, action: 'reply', text}, never message to the asker.`,
     )
   if (!input.text.trim()) throw new Error('Message text must not be empty')
   if (input.questions !== undefined && (input.to !== 'user' || input.reply === false))
@@ -109,7 +109,7 @@ export async function send(
   const questions = input.questions === undefined ? undefined : checkQuestions(input.questions)
   if (parent !== undefined && input.to.replace(/^#/, '') !== String(parent))
     throw new Error(
-      `Subagents report to the conversation that started them: message only #${parent}. Your final answer reaches it anyway.`,
+      `A worker or subagent messages only its parent (#${parent}), the conversation that started it. Answer agent requests with request {id, action: 'reply', text}, never message to the asker.`,
     )
   const to = await resolveRecipient(host, input.to, from, ctx)
   const informs = (await options.informs?.()) ?? false
@@ -166,39 +166,17 @@ export async function send(
         readMessageOwedToRecipient.state = 'answered'
         re = readMessageOwedToRecipient.id
       } else if (readMessageOwedToRecipient) {
-        readMessageOwedToRecipient.state = 'answered'
-        const response = await append(tx, {
-          from,
-          to,
-          text: input.text + imageNote,
-          reply: false,
-          re: readMessageOwedToRecipient.id,
-          state: 'sent',
-          ...(callId === undefined ? {} : { call: callId }),
-          ...(images ? { images } : {}),
-        })
-        await tx.createTask(
-          delivery(host),
-          {
-            message: readMessageOwedToRecipient,
-            steer: false,
-            note: false,
-            fromLabel: toLabel,
-            toLabel: fromLabel,
-            reply: { message: response, failed: false },
-          },
-          {
-            conversationId: ROOT_CONVERSATION_ID,
-            ownership: { kind: 'conversation' },
-            background: true,
-          },
+        throw new Error(
+          `Use request { id: ${readMessageOwedToRecipient.id}, action: 'reply', text } to answer this request; reply: false sends only a note.`,
         )
-        if (receipt && callId !== undefined) receipt.ids[callId] = response.id
-        if (requests && requestId !== undefined) requests.ids[requestId] = response.id
-        return response.id
       }
     }
-    if (options.serveBranch && typeof from === 'number' && typeof to === 'number')
+    if (
+      input.reply !== false &&
+      options.serveBranch &&
+      typeof from === 'number' &&
+      typeof to === 'number'
+    )
       await serve(host, tx, from, { kind: 'branch', id: to })
     let { report, note } = options
     if (report && options.stillReports && !(await options.stillReports(tx))) {

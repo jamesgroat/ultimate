@@ -10,6 +10,7 @@ tools:
     codemode,
     debug,
     message,
+    request,
     note,
     notify,
     automation,
