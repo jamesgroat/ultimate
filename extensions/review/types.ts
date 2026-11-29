@@ -12,4 +12,7 @@ export type ReviewComments = {
   comments: ReviewComment[]
   note?: string
   login?: string
+  source?: string
+  sourceLabel?: string
+  cwd?: string
 }
