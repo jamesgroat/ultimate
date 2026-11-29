@@ -33,11 +33,16 @@ export const SeedState = defineDoc<{
       automations: string[]
       scripts?: string[] | Record<string, { status: 'applied' | 'failed'; error?: string }>
     }
+    const { scripts, ...rest } = legacy
     return {
-      ...legacy,
-      scripts: Array.isArray(legacy.scripts)
-        ? Object.fromEntries(legacy.scripts.map((id) => [id, { status: 'applied' as const }]))
-        : legacy.scripts,
+      ...rest,
+      ...(scripts === undefined
+        ? {}
+        : {
+            scripts: Array.isArray(scripts)
+              ? Object.fromEntries(scripts.map((id) => [id, { status: 'applied' as const }]))
+              : scripts,
+          }),
     }
   },
   scope: 'conversation',
