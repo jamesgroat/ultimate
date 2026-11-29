@@ -86,7 +86,7 @@ export async function send(
     judged?: Judged
     stillReports?: (tx: Tx) => Promise<boolean>
     serveBranch?: true
-    besideAsk?: true
+    informs?: () => Promise<boolean>
   } = {},
 ) {
   const { taskId, callId, requestId, answerId, device, via } = options

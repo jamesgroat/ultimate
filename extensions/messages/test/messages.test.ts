@@ -370,6 +370,16 @@ async function fixture(
       return fauxAssistantMessage([fauxToolCall('request', JSON.parse(command.slice(8)))], {
         stopReason: 'toolUse',
       })
+    if (last.role === 'user' && command === 'NATIVECARD')
+      return fauxAssistantMessage(
+        [
+          fauxToolCall('ask', {
+            text: 'Ship it?',
+            questions: [{ text: 'Ship it?', kind: 'confirm' }],
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      )
     if (last.role === 'user' && command.startsWith('SEND '))
       return fauxAssistantMessage([fauxToolCall('message', JSON.parse(command.slice(5)))], {
         stopReason: 'toolUse',
@@ -565,6 +575,25 @@ async function replies(f: Awaited<ReturnType<typeof fixture>>) {
   const entries = view.entries.filter((e) => e.kind === 'board.reply')
   return entries
 }
+it('native ask admits the same typed user card without completing the explicit agent request that woke it', async () => {
+  const f = await fixture()
+  await f.send(`#${f.recipient.id}`, 'NATIVECARD')
+  await f.recipient.waitForIdle(context)
+  const messages = (await f.log())!.messages
+  expect(messages.find((m) => m.text === 'NATIVECARD')).toMatchObject({
+    state: 'delivered',
+    reply: true,
+  })
+  expect(messages.find((m) => m.text === 'Ship it?')).toMatchObject({
+    from: f.recipient.id,
+    to: 'user',
+    reply: true,
+    state: 'delivered',
+    questions: [{ text: 'Ship it?', kind: 'confirm' }],
+  })
+  expect(await replies(f)).toEqual([])
+})
+
 it('keeps final prose and one-way notes separate from explicit request completion', async () => {
   const f = await fixture()
   await f.send(`#${f.recipient.id}`, 'FINALONLY')
@@ -1600,7 +1629,9 @@ it('has no posting action at the installed codemode boundary', async () => {
       ).wait(context)
       const view = await server.root.context(context)
       const result = view.entries.findLast((e) => e.kind === 'pi.tool-result')!
-      expect(JSON.stringify(result)).toContain(`Unknown extension action: messages/${action}`)
+      expect(JSON.stringify(result)).toContain(
+        `Unknown action messages/${action} (available: addresses, caller, remote, remoteProgress, remoteReply, settle)`,
+      )
     }
   } finally {
     await server.vite.watcher.close()

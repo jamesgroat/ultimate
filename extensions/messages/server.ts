@@ -12,7 +12,11 @@ import {
   defineExtension,
   defineTool,
   GenerationTask,
+  defineTask,
   hook,
+  hookTask,
+  ToolTask,
+  ToolResultEntry,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
@@ -25,6 +29,7 @@ import { LineageApi, Replies } from '../lineage/api.ts'
 import { Judgements, Messages, MessagesApi, MessageSent } from './api.ts'
 import { gist, openQuestion, openQuestionsNote, questionsParameter } from './questions.ts'
 import { callerOf } from './caller.shared.ts'
+import { AskAnswers, answerText } from './answer.ts'
 import { judge } from './judge.ts'
 import { claimNudge, decisionProse, Nudged } from './nudge.ts'
 import { CallerAction, SettleAction } from './refs.ts'
@@ -311,6 +316,7 @@ export default function messages(host: ExtensionHost) {
       ),
     dismiss: (messageId, ctx, device, call) => dismiss(host, messageId, ctx, { device, call }),
     send: (from, input, requestId, ctx) => send(host, from, input, ctx, { requestId }),
+    answerText,
     tell: (from, input, ctx) => tell(host, from, input, ctx),
     owed: (tx, to, automation) => owed(host, tx, to, automation),
     submitFire: (tx, to, input, { id, name }) =>
@@ -361,14 +367,61 @@ export default function messages(host: ExtensionHost) {
     if (run) await observeRun(conversationId, run.taskId, ctx, true)
     return { terminate: true as const }
   }
+  const EndRun = defineTask<null, { phase: 'end' }, { terminate: true }>({
+    name: 'board.asked-ends-run',
+    version: 1,
+    initial: () => ({ phase: 'end' }),
+    phases: {
+      end: (_task, runtime, ctx) =>
+        runtime.commit(
+          () => ({
+            status: 'terminal',
+            outcome: { status: 'completed', result: { terminate: true } },
+          }),
+          ctx,
+        ),
+    },
+    abort: (_task, runtime, ctx) =>
+      runtime.commit(() => ({ status: 'terminal', outcome: { status: 'aborted' } }), ctx),
+  })
   return defineExtension({
     name: 'messages',
-    tasks: [delivery(host), route(host), settle(host), tellTask(host)],
+    tasks: [delivery(host), route(host), settle(host), tellTask(host), EndRun],
     hooks: [
       requestNudge(host),
+      hook(ToolTask, {
+        beforeTool: async (call) =>
+          call.name === 'ask' && call.parent
+            ? { block: 'ask ends your run, so call it directly, not from a script.' }
+            : undefined,
+      }),
       hook(GenerationTask, {
         // Pi upstream: @earendil-works/pi-durable@1.7.0 — patched transactional beforeInput hook.
         beforeInput: (_input, api) => openQuestionsNote(api.tx, api.conversationId, Date.now()),
+        afterTools: async (assistant, results, api, ctx) => {
+          const asked = await host.harness().commit(async (tx) => {
+            const calls = (await tx.entry(assistant))?.model?.[0]
+            for (const id of results) {
+              const result = (await tx.entry(ToolResultEntry, id))?.model?.[0]
+              if (result?.role !== 'toolResult' || result.toolName !== 'ask' || result.isError)
+                continue
+              const call =
+                calls?.role === 'assistant'
+                  ? calls.content.find(
+                      (part) => part.type === 'toolCall' && part.id === result.toolCallId,
+                    )
+                  : undefined
+              const text = call?.type === 'toolCall' ? call.arguments.text : undefined
+              ;(await tx.doc(AskAnswers, api.conversationId)).answers[assistant] =
+                typeof text === 'string' ? text : ''
+              return true
+            }
+            return false
+          }, ctx)
+          if (!asked) return undefined
+          await observeRun(api.conversationId, api.taskId, ctx)
+          return { tasks: [hookTask(EndRun, null)] }
+        },
         onYield: async (final, api, ctx) => {
           await observeRun(api.conversationId, api.taskId, ctx)
           if ((await parentOf(host, api.conversationId, ctx)) !== undefined) return undefined
@@ -446,10 +499,8 @@ export default function messages(host: ExtensionHost) {
         return 'To reach another project, ask @ultimate to relay.'
       }),
     ],
-    tools: [
-      requestTool(host),
-      branchTool(host),
-      defineTool({
+    tools: (() => {
+      const messageTool = defineTool({
         name: 'message',
         description:
           'Send a message to #id or @name; it does not wait for the recipient to answer. A busy recipient gets it after its current run, or during it with steer: true (the default for @ultimate). images forwards screenshots or other images from your conversation, to an agent or to the user. To the user without questions it is a report, one-way unless a quick check finds it clearly asks something. A worker or subagent messages only its parent (the conversation that started it). Agent requests require request {id, action: "reply", text}; message and final prose never complete them. To the user whose message you owe an answer, it is that answer (with its images and questions) and ends your run, unless an agent still waits for your answer or a branch whose reply or report you read in this run does. Sent from codemode or beside other calls in its tool round, it never ends the run.',
@@ -563,7 +614,26 @@ export default function messages(host: ExtensionHost) {
             ...(hasPendingReplies ? {} : { control: await terminateRun(api.conversationId, ctx) }),
           }
         },
-      }),
-    ],
+      })
+      return [
+        requestTool(host),
+        branchTool(host),
+        messageTool,
+        defineTool({
+          name: 'ask',
+          description:
+            'Ask the user a decision or approval with an answer card. text explains, questions decide. Their answer arrives as your next input. This never completes an explicit agent request.',
+          parameters: obj({
+            text: str({ minLength: 1 }),
+            questions: questionsParameter,
+            images: opt(imagesParameter),
+          }),
+          ...safeToRerun(
+            'The shared message admission receipt deduplicates the same user-question record on replay.',
+          ),
+          execute: (input, api, ctx) => messageTool.execute({ ...input, to: 'user' }, api, ctx),
+        }),
+      ]
+    })(),
   })
 }
