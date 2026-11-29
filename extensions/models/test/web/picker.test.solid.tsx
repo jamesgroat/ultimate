@@ -238,13 +238,15 @@ it('names a model its provider no longer lists and switches to its family’s mo
   expect(await act('Switch to faux/atlas', 'press')).toMatchObject({ ok: true })
   expect(writes()).toEqual([
     {
-      path: '/api/conversations/1/configure',
-      body: { model: { provider: 'faux', modelId: 'atlas' }, thinkingLevel: 'high' },
-      source: 'agent',
-    },
-    {
-      path: '/api/extensions/models/actions/setFamily',
-      body: { args: { family: 'Review' }, conversationId: 1 },
+      path: '/api/extensions/models/actions/select',
+      body: {
+        args: {
+          model: { provider: 'faux', modelId: 'atlas' },
+          thinkingLevel: 'high',
+          family: 'Review',
+        },
+        conversationId: 1,
+      },
       source: 'agent',
     },
   ])

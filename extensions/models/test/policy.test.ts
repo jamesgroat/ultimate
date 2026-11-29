@@ -42,7 +42,7 @@ async function fixture(policy?: BeforeInputService) {
       return opened
     },
     select: (modelId: string, family?: string) =>
-      actions.select({ model: { provider: 'faux', modelId }, family }, {
+      actions.select({ model: { provider: 'faux', modelId }, family: family ?? null }, {
         host,
         conversationId: opened.root.id,
       } as ActionContext),
