@@ -1,4 +1,4 @@
-import { createEffect, createRoot, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
 import { api, errorMessage, ROOT, useUiState } from '@/sdk/solid'
 import { animationFrames } from '../../lib/timers.shared.ts'
 import { cell } from '../../lib/cell.web.ts'
@@ -12,9 +12,9 @@ import { VOICES } from './voices.shared.ts'
 export const BLOCKED = 'Tap ▶ to let this page play sound'
 
 export const speech = createRoot(() => {
-  const [voice, setVoice] = useUiState<'system' | 'openai' | 'local'>(
+  const [storedSelection, setVoice] = useUiState<'system' | 'openai' | 'local' | null>(
     'ext.read-aloud.voice',
-    'openai',
+    null,
   )
   const [storedVoice, setOpenaiVoice] = useUiState('ext.read-aloud.openai-voice', 'cedar')
   const openaiVoice = (): OpenAiVoice => {
@@ -23,7 +23,10 @@ export const speech = createRoot(() => {
   }
   const [rate, setRate] = useUiState('ext.read-aloud.rate', 1.1)
   const [keyed, setKeyed] = createSignal<boolean | undefined>()
-  const [local, setLocal] = createSignal(false)
+  const [local, setLocal] = createSignal<boolean | undefined>()
+  const voice = createMemo(
+    () => storedSelection() ?? (local() === undefined ? null : local() ? 'local' : 'system'),
+  )
   const [loadingVoice, setLoadingVoice] = createSignal(false)
   const [warming, setWarming] = createSignal(false)
   const failure = cell<{ key?: string; message: string } | undefined>(undefined)
@@ -31,7 +34,7 @@ export const speech = createRoot(() => {
   const [voiced, setVoiced] = createSignal(voices.some())
   voices.subscribe(() => setVoiced(voices.some()))
   const localOn = () => voice() === 'local'
-  const openaiOn = () => !localOn() && keyed() === true && (voice() === 'openai' || !voiced())
+  const openaiOn = () => voice() === 'openai' && keyed() === true
   const fetched = (source: 'local' | 'openai') =>
     fetchedVoice({
       load: async (text, signal) => {
@@ -57,19 +60,30 @@ export const speech = createRoot(() => {
   const localVoice = fetched('local')
   const system = systemVoice()
   let holding = () => false
+  let awaitingSelection = false
   const player = createPlayer({
     rate,
     enabled: () => true,
-    listening: () => holding(),
+    listening: () => {
+      awaitingSelection = voice() === null
+      return awaitingSelection || holding()
+    },
     frame: animationFrames,
     engine: () => (localOn() ? localVoice : openaiOn() ? openai : system),
   })
-  const source = () => (localOn() ? 'local' : openaiOn() ? 'openai' : 'system')
-  createEffect(source, () => player.switched())
+  const source = createMemo(() =>
+    voice() === null ? null : localOn() ? 'local' : openaiOn() ? 'openai' : 'system',
+  )
+  createEffect(source, (selected) => {
+    if (selected === null) return
+    player.switched()
+    if (awaitingSelection) player.resume()
+  })
   for (const type of ['pointerdown', 'pointerup', 'keydown'] as const)
     addEventListener(
       type,
       () => {
+        if (voice() === null) return
         if (localOn()) localVoice.unlock?.()
         else if (openaiOn()) openai.unlock?.()
         else system.unlock?.()

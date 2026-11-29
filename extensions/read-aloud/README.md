@@ -27,11 +27,13 @@ selected audio element synchronously, before any server work, for phone playback
   key lookup and instructions; the action wraps the PCM in WAV for the player. For browser speech,
   `speakSystem(text)` (`ui.solid.tsx`) queues the default system voice without cancelling speech already playing,
   and resolves on end or error. The narrator uses both contracts.
-- **The Speech setting** is shared by read-aloud and Side chat: voice (OpenAI by default when a key is set, else the
-  system voice), the OpenAI voice (cedar by default) and the speed (1.1× by default), in UI state
+- **The Speech setting** is shared by read-aloud and Side chat: voice (Local when Kokoro is configured, including
+  a cold worker; System only when Kokoro is known absent), the OpenAI voice (cedar by default) and the speed (1.1× by default), in UI state
   `ext.read-aloud.voice`, `ext.read-aloud.openai-voice` and `ext.read-aloud.rate`. Read aloud owns their controls
   (`SpeechOptions`, `options.solid.tsx`): the playback bar's speed opens them in a small popover, and Side chat settings
-  shows the same component.
+  shows the same component. Explicit stored choices are preserved; OpenAI is never selected implicitly. With no stored
+  choice and unknown Kokoro configuration, playback and gesture unlock wait without using another engine; queued
+  speech resumes when configuration arrives. TTS configuration comes from read-aloud's status, not local transcription readiness.
 - **The button** sits in the hover action row of agent answers and message cards (`messageActions`), between Go back
   and Copy reference; user messages get none. While its message plays it turns into pause.
 - **The rewrite** keeps the full text: every sentence and point, in order. The summary model (`summaryModel`, see

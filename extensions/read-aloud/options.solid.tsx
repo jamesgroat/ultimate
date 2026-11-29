@@ -45,7 +45,9 @@ export function SpeechOptions(props: { name: string }) {
         : 'Local needs Kokoro selected in Speak voice settings'
     if (speech.voiced()) return needsKey
     if (needsKey) return `No system voices in this browser. ${needsKey}`
-    return keyed() && 'No system voices in this browser · speaking with OpenAI'
+    return speech.openaiOn()
+      ? 'No system voices in this browser · speaking with OpenAI'
+      : 'No system voices in this browser'
   }
   return (
     <>

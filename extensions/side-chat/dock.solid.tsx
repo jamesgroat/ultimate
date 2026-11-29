@@ -503,7 +503,6 @@ async function sendTurn(input: {
     try {
       const status = await api.action(StatusAction, destination, { signal, who })
       signal.throwIfAborted()
-      speech.setKeyed(status.transcribes)
       const audio = input.recorded ? await base64(input.recorded.blob) : undefined
       signal.throwIfAborted()
       const mimeType = input.recorded?.blob.type.split(';')[0] ?? ''
