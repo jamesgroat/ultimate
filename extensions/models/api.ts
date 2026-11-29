@@ -32,4 +32,27 @@ export type PinService = {
  * it falls back to the default model. Subagents provides it (it records which definition a conversation runs as).
  */
 export const Pin = defineApi<PinService>()('models.pin')
+/** Persistent picker intent. Manual holds routing; automatic configuration alone never changes it. Forks start unset. */
+export const Selection = defineDoc<{
+  mode?: 'manual' | 'auto'
+  model?: { provider: string; modelId: string }
+  selectedAt?: number
+}>({
+  kind: 'models.selection',
+  checkpointWhen: checkpointEvery(100),
+  version: 1,
+  scope: 'conversation',
+  history: 'latest',
+  fork: 'initial',
+  initial: () => ({}),
+})
+
+export type BeforeInputService = {
+  /** Apply policy transactionally before chat input and login fallback, never during tool rounds. Throw to refuse input. */
+  beforeInput(tx: Tx, conversationId: ConversationId): Promise<void>
+  /** Constrain missing-login replacement candidates after input policy; omitted means no additional restriction. */
+  allowsFallback?(model: { provider: string; modelId: string }): boolean
+}
+/** Optional input-time policy. Implementations use transactional writes, not network I/O. */
+export const BeforeInput = defineApi<BeforeInputService>()('models.before-input')
 export const tier = 'core'
