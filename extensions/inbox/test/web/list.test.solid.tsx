@@ -9,6 +9,7 @@ import { SOURCE_HEADER } from '../../../../shared/protocol.ts'
 import type { UiUpdateRequest } from '../../../../shared/protocol.ts'
 import type { FakeSource } from '../../../../test/web/fake-source.ts'
 import { renderSolid } from '../../../../test/web/solid-dom-setup.ts'
+import { expectDistinctAgentNames } from '../../../../test/web/agent-names.ts'
 import type { Entry } from '../../items.web.ts'
 import { List } from '../../list.solid.tsx'
 

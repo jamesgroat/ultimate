@@ -107,6 +107,16 @@ it('reads a link as a key, a plain number as a message id', () => {
   expect(keyOf('')).toBeUndefined()
 })
 
+it('does not count a user clarification as an answer or hide the later real answer', () => {
+  const now = Date.now()
+  const question = ask(1, now, { state: 'answered' })
+  const clarification = ask(2, now, { from: 'user', re: 1, clarifies: true })
+  expect(answeredToday([question, clarification], now)).toEqual([])
+  expect(
+    answeredToday([question, clarification, ask(3, now + 1, { from: 'user', re: 1 })], now),
+  ).toMatchObject([{ id: 1, at: now + 1 }])
+})
+
 it('uses inline Markdown text for rows and answered labels, without link URLs or images', () => {
   const pr = '[PR 1784](https://example.com/pr/1784)'
   const text = `**Remove the throttle: ${pr}**\n\nBody`
