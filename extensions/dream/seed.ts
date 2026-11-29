@@ -10,12 +10,17 @@ import { TodosApi } from '../todos/api.ts'
 import { Memory, Roots } from '../lineage/api.ts'
 import { Messages } from '../messages/api.ts'
 import type { Automation } from '../automations/types.shared.ts'
+import { AutomationsApi } from '../automations/api.ts'
 import { BuiltInDoc, PauseDoc } from './built-ins.ts'
 import type { Prepared } from './refs.ts'
 import type { Seed } from './types.shared.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 
-export const SeedState = defineDoc<{ applied?: number; automations: string[] }>({
+export const SeedState = defineDoc<{
+  applied?: number
+  automations: string[]
+  scripts?: Record<string, { status: 'applied' | 'failed'; error?: string }>
+}>({
   kind: 'dream.seed',
   checkpointWhen: checkpointEvery(100),
   version: 1,
@@ -55,6 +60,7 @@ const detachTransactionOverlays = <T>(value: T): T => JSON.parse(JSON.stringify(
 export async function buildSeed(host: ExtensionHost, prepared: Prepared): Promise<Seed> {
   const signal = new AbortController().signal
   const automations = (await host.invoke('automations', 'list', null, signal)) as Automation[]
+  const transfers = await host.need(AutomationsApi).exportScripts()
   return host.harness().commit(async (tx) => {
     const roots = (await tx.doc(Roots, ROOT_CONVERSATION_ID)).roots
     const memories = prototypeFreeMemoryIndex()
@@ -95,15 +101,17 @@ export async function buildSeed(host: ExtensionHost, prepared: Prepared): Promis
           item.id !== own &&
           item.id !== ownPause &&
           item.enabled &&
+          !item.script &&
           (item.schedule || item.event || item.condition),
       )
       .map((item) => {
-        const { name, prompt, agent, model, thinking } = item
+        const { name, prompt, agent, model, thinking, key } = item
         const standingSubscribers = item.subscribers.filter(
           (s): s is string => typeof s === 'string',
         )
         return {
           name,
+          ...(key ? { key } : {}),
           prompt,
           ...(standingSubscribers.length ? { subscribers: standingSubscribers } : {}),
           ...(item.schedule ? { schedule: item.schedule } : {}),
@@ -127,7 +135,7 @@ export async function buildSeed(host: ExtensionHost, prepared: Prepared): Promis
       names.add(name)
     }
     const watchers = automations
-      .filter((item) => item.enabled && item.script)
+      .filter((item) => item.script && (item.enabled || item.script.state !== 'done'))
       .map(({ id, scope, name, script, prompt, agent, model, thinking }) => ({
         id,
         ...(scope ? { scope } : {}),
@@ -146,6 +154,7 @@ export async function buildSeed(host: ExtensionHost, prepared: Prepared): Promis
       questions,
       automations: triggers,
       scripts: watchers,
+      transfers,
       counts: {
         memories: Object.keys(memories).length,
         todos: todos.length,
@@ -214,7 +223,11 @@ export async function applySeed(host: ExtensionHost) {
               text: `Open question (${seed.from.name}${ref}): ${text}`,
             })),
           ...seed.scripts
-            .filter((item) => item.scope !== 'project')
+            .filter(
+              (item) =>
+                item.scope !== 'project' &&
+                !seed.transfers?.some((t) => t.automation.id === item.id),
+            )
             .map(({ id, name, ask, prompt, agent }) => ({
               owner: 'ultimate' as const,
               text: `Recreate script ${id} (${name}): ${ask}${prompt ? ` · prompt: ${prompt}${agent ? ` (agent ${agent})` : ''}` : ''}`,
@@ -278,12 +291,35 @@ export async function applySeed(host: ExtensionHost) {
     await host.invoke(
       'automations',
       'create',
-      { ...automation, key: `seed:${host.chapter.name}:${automation.name}` },
+      { ...automation, key: automation.key ?? `seed:${host.chapter.name}:${automation.name}` },
       signal,
     )
     await harness.commit(async (tx) => {
       const saved = await tx.doc(SeedState, ROOT_CONVERSATION_ID)
       if (!saved.automations.includes(automation.name)) saved.automations.push(automation.name)
+    }, context)
+  }
+  for (const transfer of seed.transfers ?? []) {
+    const id = transfer.automation.id
+    const receipt = await harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)
+    if (receipt?.scripts?.[id]) continue
+    let error: string | undefined
+    try {
+      await host.need(AutomationsApi).adoptScript(transfer, `seed:${seed.from.name}:${id}`)
+    } catch (failure) {
+      error = String(failure)
+    }
+    await harness.commit(async (tx) => {
+      const saved = await tx.doc(SeedState, ROOT_CONVERSATION_ID)
+      saved.scripts ??= {}
+      if (saved.scripts[id]) return
+      saved.scripts[id] = error ? { status: 'failed', error } : { status: 'applied' }
+      if (error) {
+        const text = `Chapter transfer failed for ${id} (${transfer.automation.name}): ${error}. Recreate script from ${transfer.source}; source files retained.`
+        const todos = host.want(TodosApi)
+        if (todos) await todos.addCarried(tx, { owner: 'ultimate', text })
+        else host.notice(text)
+      }
     }, context)
   }
   harness.resume()

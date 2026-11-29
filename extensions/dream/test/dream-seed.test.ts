@@ -17,6 +17,7 @@ import todosExtension, { Todos } from '../../todos/server.ts'
 import { Standing, SubagentsApi } from '../../subagents/api.ts'
 import automations, { actions as automationActions, Automations } from '../../automations/server.ts'
 import type { Automation } from '../../automations/types.shared.ts'
+import { AutomationsApi } from '../../automations/api.ts'
 import type { Seed } from '../types.shared.ts'
 import dream, { Next } from '../server.ts'
 import { applySeed, buildSeed, SeedState, writeSeed } from '../seed.ts'
@@ -86,19 +87,22 @@ async function fixture({ todos = true } = {}) {
     react: () => {},
     notice: () => {},
     want: services.want,
-    need: () => ({
-      residents: async () => [{ name: 'ultimate', description: '' }],
-      standing: async () =>
-        opened.harness.commit(async (tx) => {
-          const standing = await tx.doc(Standing, ROOT_CONVERSATION_ID)
-          if (!standing.ultimate) {
-            const created = await tx.createConversation({ ownership: { kind: 'ownerless' } })
-            await configure(tx, created.id, {})
-            standing.ultimate = created.id
-          }
-          return standing.ultimate
-        }, context),
-    }),
+    need: (token) =>
+      token === AutomationsApi
+        ? services.need(AutomationsApi)
+        : {
+            residents: async () => [{ name: 'ultimate', description: '' }],
+            standing: async () =>
+              opened.harness.commit(async (tx) => {
+                const standing = await tx.doc(Standing, ROOT_CONVERSATION_ID)
+                if (!standing.ultimate) {
+                  const created = await tx.createConversation({ ownership: { kind: 'ownerless' } })
+                  await configure(tx, created.id, {})
+                  standing.ultimate = created.id
+                }
+                return standing.ultimate
+              }, context),
+          },
     invoke,
   })
   prepared.registry.install(automations(host))
@@ -227,7 +231,7 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
     todos: 1,
     questions: 2,
     automations: 1,
-    scripts: 2,
+    scripts: 3,
   })
   expect(seed.memories.constructor).toMatchObject({ line: 'Builds' })
   expect(seed.continues).toEqual({
@@ -272,8 +276,9 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
       text: 'Recreate script A1 (Watch it): Watch the build · prompt: Summarise',
       owner: 'ultimate',
     },
+    { text: 'Recreate script A2 (Stopped): Ignore', owner: 'ultimate' },
   ])
-  expect(after.todos.next).toBe(4)
+  expect(after.todos.next).toBe(5)
   const cards = (await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages
   const currentUltimate = (await f.harness.snapshot(Standing, ROOT_CONVERSATION_ID, context))!
     .ultimate
@@ -313,7 +318,7 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
   expect(JSON.stringify(entry.model)).toContain(PREPARED.handoff)
   expect(JSON.stringify(entry.model)).toContain('continue that work')
   expect(JSON.stringify(entry.model)).toContain(
-    '3 memories, 1 todos, 2 questions, 1 automations, 2 scripts',
+    '3 memories, 1 todos, 2 questions, 1 automations, 3 scripts',
   )
   // Simulate the crash window: creation committed but dream did not record its automation receipt.
   await f.harness.commit(async (tx) => {
