@@ -1,6 +1,7 @@
 import { Check } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import type { MarkdownOrigin } from '@/components/markdown/source.ts'
 import { Markdown } from '@/components/markdown/markdown.solid.tsx'
 import { Button } from '@/components/ui/button.solid.tsx'
 import { Toggle } from '@/components/ui/toggle.solid.tsx'
@@ -104,7 +105,8 @@ function Field(props: {
 export function QuestionItem(props: {
   question: Question
   index: number
-  messageId: number
+  messageId: number | string
+  origin?: MarkdownOrigin
   draft: Draft | undefined
   current: boolean
   disabled: boolean
@@ -325,7 +327,7 @@ export function QuestionItem(props: {
                               <span class="text-muted-foreground">No preview for this option.</span>
                             }
                           >
-                            {(text) => <Markdown text={text()} />}
+                            {(text) => <Markdown text={text()} origin={props.origin} />}
                           </Show>
                         </div>
                       </div>

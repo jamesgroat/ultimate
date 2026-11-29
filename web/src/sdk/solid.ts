@@ -226,7 +226,7 @@ export { useToolDuration } from '../app/tool-call.solid.tsx'
  * The values every provider gives for `point`, in discovery order. A provider that throws shows its inline error card
  * in `failures`, an element the caller places, when given.
  */
-export { useAllProvided } from './contribution.solid.tsx'
+export { useAllProvided, useAllProvidedStatus } from './contribution.solid.tsx'
 /** Point values with their providing extension and version, for rendering them in the provider's scope. */
 export { useAllProvidedEntries } from './contribution.solid.tsx'
 /** The value the last provider in discovery order gives for `point`; `failures` as above. */
