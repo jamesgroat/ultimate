@@ -1,8 +1,16 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { serverEndedSession } from './session.ts'
 import { capture } from '../../../dictation/ui.solid.tsx'
-import { composeIn, dispatch, dock, sideChatSink } from '../../dock.solid.tsx'
+import {
+  composeIn,
+  composingIn,
+  dispatch,
+  dock,
+  hideSideChat,
+  sideChatSink,
+} from '../../dock.solid.tsx'
 import { flush } from 'solid-js'
+import { parseConversationId } from '../../../../lib/ids.shared.ts'
 
 const actions = vi.hoisted(() => [] as string[])
 vi.mock('@/sdk/solid', async () => {
@@ -79,6 +87,23 @@ const talking = () => capture.talking(sideChatSink)
 beforeEach(async () => {
   await serverEndedSession(composeIn)
   actions.length = 0
+})
+
+it('parking cancels the owned microphone without ending the session or sending the take', async () => {
+  const id = parseConversationId(90)
+  composeIn(id)
+  await press()
+  expect(capture.capturing(sideChatSink)).toBe(true)
+  const cancel = vi.spyOn(capture.take(sideChatSink)!, 'cancel')
+  hideSideChat()
+  await cancel.mock.results[0].value
+  flush()
+  expect(cancel).toHaveBeenCalledOnce()
+  cancel.mockRestore()
+  expect(capture.capturing(sideChatSink)).toBe(false)
+  expect(dock.state().phase).not.toBe('recording')
+  expect(composingIn()).toBe(id)
+  expect(actions).toEqual([])
 })
 
 it('a retake started while a cancel stops the mic keeps the interruption the cancelled take held', async () => {
