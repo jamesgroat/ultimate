@@ -12,6 +12,8 @@ import { typesafeProvider } from '@earendil-works/pi-ai/providers/typesafe'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { readSecret } from '../../lib/secrets.ts'
 import { ClassifyApi } from './api.ts'
+import { HealthApi } from '../health/api.ts'
+import type { ProviderReport } from '../health/api.ts'
 import { Judge } from '../messages/api.ts'
 import { judge } from './judge.ts'
 import type { ClassifyAnswer, ClassifyService } from './api.ts'
@@ -70,6 +72,23 @@ const rejected: Record<number, string> = {
 }
 
 export default function classify(host: ExtensionHost) {
+  const observe = async (status: number) => {
+    const outcome: ProviderReport =
+      status >= 200 && status < 300
+        ? { provider: providerId, ok: true }
+        : {
+            provider: providerId,
+            ok: false,
+            failure:
+              status === 402 ? 'billing' : status === 401 || status === 403 ? 'auth' : 'other',
+          }
+    await host
+      .want(HealthApi)
+      ?.report(outcome)
+      .catch((error: unknown) =>
+        console.error('classify: recording provider health failed:', error),
+      )
+  }
   let billingOrAuthPause: Pause | undefined
   host.onOpen(async () => {
     billingOrAuthPause ??= (
@@ -127,6 +146,7 @@ export default function classify(host: ExtensionHost) {
           const blocked = pausedError(key)
           if (blocked) throw new Error(blocked)
           const response = await requestFetch(input, init)
+          await observe(response.status)
           if (response.ok) return response
           const reason = rejected[response.status]
           if (reason && key) await pause(key, response.status)
@@ -165,6 +185,7 @@ export default function classify(host: ExtensionHost) {
         body: JSON.stringify({ model: modelId, ...request }),
         signal,
       })
+      await observe(response.status)
       if (!response.ok) {
         const error = `TypeSafe ${response.status}: ${(await response.text()).slice(0, 1000)}`
         await pause(key, response.status)

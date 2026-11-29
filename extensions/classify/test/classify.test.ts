@@ -23,6 +23,7 @@ import { modelCallLimits } from '../../codemode/models.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import classify, { cooldownMs, retryHeaders } from '../server.ts'
 import { ClassifyApi } from '../api.ts'
+import type { HealthService } from '../../health/api.ts'
 import type { ClassifyService } from '../api.ts'
 import { Judge } from '../../messages/api.ts'
 import type { JudgeService } from '../../messages/api.ts'
@@ -61,10 +62,12 @@ async function fixture(
   const implemented = new Map<string, unknown>()
   const implement = (api: { name: string }, service: unknown) => implemented.set(api.name, service)
   const notice = vi.fn<(message: string) => void>()
+  const report = vi.fn<HealthService['report']>(async () => {})
   const extension = classify(
     createTestExtensionHost({
       userHome: root,
       implement,
+      want: () => ({ report }),
       modelRuntime,
       notice,
       harness: opened,
@@ -87,6 +90,7 @@ async function fixture(
   return {
     root,
     notice,
+    report,
     service: implemented.get(ClassifyApi.name) as ClassifyService,
     judge: implemented.get(Judge.name) as JudgeService,
     extension,
@@ -181,7 +185,7 @@ async function codemodeFixture() {
 }
 
 it('shares a codemode 402 with the service and bills only the completed requests', async () => {
-  const { run, service, notice, root, modelRuntime } = await codemodeFixture()
+  const { run, service, notice, report, root, modelRuntime } = await codemodeFixture()
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(new Response('billing_error', { status: 402 }))
@@ -194,6 +198,11 @@ it('shares a codemode 402 with the service and bills only the completed requests
   expect(paused).toContain('System One API error (402): {"error":"TypeSafe 402: out of credits"}')
   expect(paused).toContain('Tool call blocked: TypeSafe 402: out of credits')
   expect(paused).toContain('models: 1 call, 0 input tokens, ≈$0')
+  expect(report).toHaveBeenCalledExactlyOnceWith({
+    provider: 'typesafe',
+    ok: false,
+    failure: 'billing',
+  })
   await expect(service.ask(request, new AbortController().signal)).rejects.toThrow(
     'TypeSafe 402: out of credits',
   )
@@ -204,6 +213,7 @@ it('shares a codemode 402 with the service and bills only the completed requests
   await writeSecret(root, 'TYPESAFE_API_KEY', 'updated-sentinel')
   const resumed = await run(`text((await ${scriptCall}).answers.phase.choice);`)
   expect(resumed).toContain('verifying')
+  expect(report).toHaveBeenLastCalledWith({ provider: 'typesafe', ok: true })
   expect(resumed).toContain('models: 1 call, 123 input tokens, ≈$0.00000517')
   expect(new Headers(fetch.mock.calls[1][1]?.headers).get('Authorization')).toBe(
     'Bearer updated-sentinel',
