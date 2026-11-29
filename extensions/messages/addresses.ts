@@ -253,7 +253,21 @@ export async function servesLine(
     .join('')
 }
 
+export async function refreshActiveStandingDefinition(
+  host: ExtensionHost,
+  id: ConversationId,
+  ctx: Context,
+) {
+  const index = await host.harness().snapshot(Standing, ROOT_CONVERSATION_ID, ctx)
+  const name = Object.keys(index ?? {}).find((candidate) => index![candidate] === id)
+  if (name === undefined) return
+  const service = host.need(SubagentsApi)
+  if ((await service.residents(ctx)).some((agent) => agent.name === name))
+    await service.standing(name, ctx)
+}
+
 export async function requireRequestTool(host: ExtensionHost, id: ConversationId, ctx: Context) {
+  await refreshActiveStandingDefinition(host, id, ctx)
   const agent = await (await host.harness().conversation(id, ctx))?.agent(ctx)
   if (!agent?.tools.some((tool) => tool.name === 'request'))
     throw new Error(
