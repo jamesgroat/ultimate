@@ -1,6 +1,7 @@
 import type { Tx, ConversationId } from '@earendil-works/pi-durable'
 import { basename, join } from 'node:path'
 import type { JsonValue } from '@earendil-works/chord/json'
+import type { JsonObject } from '@earendil-works/pi-durable'
 import { fauxProvider } from '@earendil-works/pi-ai/providers/faux'
 import { configure, defineDoc, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -63,6 +64,189 @@ it('retains applied script receipts when opening a version 1 seed document', asy
   })
 })
 
+it('opens a legacy fork seed without open-work metadata and preserves typed details across two reopens', async () => {
+  const f = await fixture()
+  await f.source()
+  const seed = await buildSeed(f.host, PREPARED)
+  const questions = [
+    {
+      text: 'Pick',
+      kind: 'choice' as const,
+      ref: '2',
+      options: [
+        {
+          label: 'Keep',
+          key: 'a',
+          detail: 'Original detail',
+          preview: '**Preview**',
+          recommended: true,
+        },
+      ],
+    },
+    { text: 'Score', kind: 'scale' as const, scale: { min: 1, max: 7, low: 'Low', high: 'High' } },
+    { text: 'Explain', kind: 'text' as const, placeholder: 'Original hint' },
+  ]
+  const { open: _open, ...oldSeed } = seed
+  await writeJson(join(f.home, 'chapters', 'legacy-cards', 'seed.json'), {
+    ...oldSeed,
+    version: 2,
+    questions: [
+      ...[1, 'remote', 'user'].map((from, i) => ({
+        id: 40 + i,
+        from,
+        text: `Old ${from}`,
+        at: 1,
+        questions,
+      })),
+      {
+        text: 'Untyped',
+        ref: '#49',
+        options: [{ key: 'a', label: 'Readable', recommended: true }],
+      },
+    ],
+  })
+  await f.close()
+  await prepareChapterRequest(f.home, 'legacy-cards')()
+  await f.open()
+  const cards = (await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages
+  const standing = (await f.harness.snapshot(Standing, ROOT_CONVERSATION_ID, context))!.ultimate
+  expect(cards.map((card) => [card.from, card.questions, card.carried])).toEqual([
+    [standing, questions, { chapter: seed.from.name, message: 40, conversation: 1 }],
+    [standing, questions, { chapter: seed.from.name, legacy: { id: 41, from: 'remote' } }],
+    [standing, questions, { chapter: seed.from.name, legacy: { id: 42, from: 'user' } }],
+  ])
+  expect(
+    (await f.harness.snapshot(Todos, ROOT_CONVERSATION_ID, context))!.items.map(
+      (item) => item.text,
+    ),
+  ).toEqual([
+    'Keep this',
+    `Open question (${seed.from.name}#49): Untyped · options: a) Readable (recommended)`,
+  ])
+  for (let i = 0; i < 2; i++) {
+    await f.close()
+    await f.open()
+    await applySeed(f.host)
+    expect((await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages).toEqual(
+      cards,
+    )
+  }
+})
+
+it('refuses malformed legacy source provenance before carrying cards or recording application', async () => {
+  const f = await fixture()
+  await f.source()
+  const seed = await buildSeed(f.host, PREPARED)
+  await writeJson(join(f.host.chapter.dir, 'seed.json'), {
+    ...seed,
+    questions: [
+      { id: 41, from: 'unsupported', text: 'Old', questions: [{ kind: 'confirm', text: 'Keep?' }] },
+    ],
+  })
+  const before = await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context)
+  await expect(applySeed(f.host)).rejects.toThrow('Invalid legacy seed sender for message 41')
+  expect(await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context)).toEqual(before)
+  expect(
+    (await f.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context))?.applied,
+  ).toBeUndefined()
+})
+
+it('migrates version 1 persisted carried provenance on reopen without changing card contents', async () => {
+  const f = await fixture()
+  const Old = defineDoc<{ messages: JsonObject[]; next: number }>({
+    kind: 'board',
+    version: 1,
+    scope: 'conversation',
+    history: 'latest',
+    fork: 'initial',
+    checkpointWhen: () => false,
+    initial: () => ({ messages: [], next: 1 }),
+  })
+  const questions = [{ text: 'Keep?', kind: 'confirm' }]
+  await f.harness.commit(async (tx) => {
+    const log = await tx.doc(Old, ROOT_CONVERSATION_ID)
+    log.messages = [1, 'remote', 'user'].map((from, i) => ({
+      id: i + 1,
+      from: 2,
+      to: 'user',
+      at: 1,
+      text: 'Original',
+      reply: true,
+      state: 'delivered',
+      questions,
+      carried: { chapter: 'old', id: 70 + i, from },
+    }))
+    log.next = 4
+  }, context)
+  await f.close()
+  await f.open()
+  const log = (await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!
+  expect(log.next).toBe(4)
+  expect(log.messages.map((card) => [card.questions, card.carried])).toEqual([
+    [questions, { chapter: 'old', message: 70, conversation: 1 }],
+    [questions, { chapter: 'old', legacy: { id: 71, from: 'remote' } }],
+    [questions, { chapter: 'old', legacy: { id: 72, from: 'user' } }],
+  ])
+  await f.close()
+  await f.open()
+  expect(await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context)).toEqual(log)
+})
+
+it('routes original legacy transfer IDs and keys, retains receipts and holds unreceipted partial scripts', async () => {
+  const f = await fixture()
+  await f.source()
+  const seed = await buildSeed(f.host, PREPARED)
+  seed.questions = []
+  seed.transfers = ['A7', 'A8', 'A9'].map((id) => ({
+    id,
+    name: id,
+    source: `/missing/${id}/run`,
+    subscribers: ['@ultimate'],
+    automation: { name: id, script: { ask: 'Watch', once: false } },
+  }))
+  const envelope = JSON.stringify(seed.transfers)
+  await writeSeed(f.host.chapter.dir, seed)
+  await f.host.invoke(
+    'automations',
+    'create',
+    {
+      name: 'Already imported',
+      prompt: 'Existing prompt',
+      schedule: 'every 1d',
+      key: `seed:${seed.from.name}:A9`,
+    },
+    new AbortController().signal,
+  )
+  const before = await f.harness.snapshot(Automations, context)
+  await f.harness.commit(async (tx) => {
+    ;(await tx.doc(SeedState, ROOT_CONVERSATION_ID)).scripts = { A7: { status: 'applied' } }
+  }, context)
+  const adopt = vi.spyOn(f.automations(), 'adoptScript')
+  await applySeed(f.host)
+  expect(adopt.mock.calls.map(([transfer, key]) => [transfer, key])).toEqual([
+    [seed.transfers[1], `seed:${seed.from.name}:A8`],
+    [seed.transfers[2], `seed:${seed.from.name}:A9`],
+  ])
+  expect(JSON.stringify(seed.transfers)).toBe(envelope)
+  const receipts = (await f.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context))!.scripts
+  expect(receipts).toEqual({
+    A7: { status: 'applied' },
+    A9: { status: 'applied' },
+    A8: { status: 'failed', error: expect.stringContaining('held: no prior adoption receipt') },
+  })
+  expect(await f.harness.snapshot(Automations, context)).toEqual(before)
+  expect(
+    (await f.harness.snapshot(Todos, ROOT_CONVERSATION_ID, context))!.items
+      .map((item) => item.text)
+      .join('\n'),
+  ).toContain('Chapter transfer failed for A8')
+  await applySeed(f.host)
+  expect(adopt).toHaveBeenCalledTimes(2)
+  expect((await f.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context))!.scripts).toEqual(
+    receipts,
+  )
+})
+
 async function fixture({ todos = true } = {}) {
   const home = await temp('ultimate-dream-seed-')
   const prepared = await prepareHarness({
@@ -116,20 +300,23 @@ async function fixture({ todos = true } = {}) {
     notice: () => {},
     want: services.want,
     conversations: () => summaries,
-    need: (token) => token === AutomationsApi ? services.need(AutomationsApi) : ({
-      concludedIn: async () => concluded,
-      residents: async () => [{ name: 'ultimate', description: '' }],
-      standing: async () =>
-        opened.harness.commit(async (tx) => {
-          const standing = await tx.doc(Standing, ROOT_CONVERSATION_ID)
-          if (!standing.ultimate) {
-            const created = await tx.createConversation({ ownership: { kind: 'ownerless' } })
-            await configure(tx, created.id, {})
-            standing.ultimate = created.id
-          }
-          return standing.ultimate
-        }, context),
-    }),
+    need: (token) =>
+      token === AutomationsApi
+        ? services.need(AutomationsApi)
+        : {
+            concludedIn: async () => concluded,
+            residents: async () => [{ name: 'ultimate', description: '' }],
+            standing: async () =>
+              opened.harness.commit(async (tx) => {
+                const standing = await tx.doc(Standing, ROOT_CONVERSATION_ID)
+                if (!standing.ultimate) {
+                  const created = await tx.createConversation({ ownership: { kind: 'ownerless' } })
+                  await configure(tx, created.id, {})
+                  standing.ultimate = created.id
+                }
+                return standing.ultimate
+              }, context),
+          },
     invoke,
   })
   prepared.registry.install(automations(host))
@@ -154,6 +341,7 @@ async function fixture({ todos = true } = {}) {
     home,
     host,
     invoke,
+    automations: () => services.want(AutomationsApi)!,
     open,
     close,
     /** What a facet reload does: onOpen again on the open harness. */

@@ -1,13 +1,14 @@
 import type { ConversationId } from '@earendil-works/pi-durable'
 import type { ConversationSummary } from '../../shared/protocol.ts'
 import type { MemoryItem } from '../lineage/refs.ts'
-import type { Question } from '../messages/refs.ts'
+import type { CarriedSource, Question } from '../messages/refs.ts'
 import type { Todo } from '../todos/refs.ts'
 import type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 import type { CreateArgs, Schedule } from '../automations/refs.ts'
 import type { Ask } from './refs.ts'
 
 export type Seed = {
+  version?: 2 | 3
   from: { name: string; number: number }
   learned: string[]
   memories: Record<string, MemoryItem>
@@ -20,6 +21,7 @@ export type Seed = {
     questions?: Question[]
     conversation?: ConversationId
     message?: number
+    source?: CarriedSource
   }[]
   open: { id: ConversationId; title: string; label?: string }[]
   automations: {
@@ -34,7 +36,10 @@ export type Seed = {
     model?: { provider: string; modelId: string }
     thinking?: ModelThinkingLevel
   }[]
-  transfers?: import('../automations/api.ts').ScriptTransfer[]
+  transfers?: (
+    | import('../automations/api.ts').ScriptTransfer
+    | import('../automations/api.ts').LegacyScriptTransfer
+  )[]
   scripts: {
     id: string
     scope?: 'project'

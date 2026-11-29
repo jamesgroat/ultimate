@@ -113,6 +113,26 @@ async function press(label: string) {
   expect(await result).toMatchObject({ ok: true })
 }
 
+it.each(['remote', 'user'] as const)(
+  'shows the actual unavailable legacy %s source without a fabricated conversation link',
+  (from) => {
+    const card = renderSolid(() => (
+      <MessageQuestions
+        message={{ ...message, carried: { chapter: 'earlier', legacy: { id: 71, from } } }}
+        keys={false}
+        withActions={false}
+      />
+    ))
+    expect(card.textContent).toContain(
+      `Carried from earlier, message #71, ${from} (legacy source; context unavailable)`,
+    )
+    expect(card.textContent).not.toContain('conversation #')
+    expect(card.querySelector('a')).toBeNull()
+    expect(card.textContent).toContain('Where should it sit?')
+    expect(card.textContent).toContain('Sidebar')
+  },
+)
+
 it('shows the saved picks, note and open question on a fresh mount', () => {
   uiState.receive({
     [CARDS_KEY]: {
