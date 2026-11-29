@@ -16,7 +16,6 @@ import {
   hook,
   hookTask,
   ToolTask,
-  ToolResultEntry,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
@@ -398,25 +397,25 @@ export default function messages(host: ExtensionHost) {
       hook(GenerationTask, {
         // Pi upstream: @earendil-works/pi-durable@1.7.0 — patched transactional beforeInput hook.
         beforeInput: (_input, api) => openQuestionsNote(api.tx, api.conversationId, Date.now()),
-        afterTools: async (assistant, results, api, ctx) => {
+        afterTools: async (assistant, _results, api, ctx) => {
           const asked = await host.harness().commit(async (tx) => {
-            const calls = (await tx.entry(assistant))?.model?.[0]
-            for (const id of results) {
-              const result = (await tx.entry(ToolResultEntry, id))?.model?.[0]
-              if (result?.role !== 'toolResult' || result.toolName !== 'ask' || result.isError)
-                continue
-              const call =
-                calls?.role === 'assistant'
-                  ? calls.content.find(
-                      (part) => part.type === 'toolCall' && part.id === result.toolCallId,
-                    )
-                  : undefined
-              const text = call?.type === 'toolCall' ? call.arguments.text : undefined
-              ;(await tx.doc(AskAnswers, api.conversationId)).answers[assistant] =
-                typeof text === 'string' ? text : ''
-              return true
-            }
-            return false
+            const model = (await tx.entry(assistant))?.model?.[0]
+            const calls =
+              model?.role === 'assistant'
+                ? model.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : []))
+                : []
+            const card = (await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages.find(
+              (message) =>
+                message.from === api.conversationId &&
+                message.to === 'user' &&
+                message.reply &&
+                message.questions?.length &&
+                message.call !== undefined &&
+                calls.some((id) => message.call === id || message.call!.startsWith(`${id}/`)),
+            )
+            if (!card) return false
+            ;(await tx.doc(AskAnswers, api.conversationId)).answers[assistant] = card.text
+            return true
           }, ctx)
           if (!asked) return undefined
           await observeRun(api.conversationId, api.taskId, ctx)
@@ -503,7 +502,7 @@ export default function messages(host: ExtensionHost) {
       const messageTool = defineTool({
         name: 'message',
         description:
-          'Send a message to #id or @name; it does not wait for the recipient to answer. A busy recipient gets it after its current run, or during it with steer: true (the default for @ultimate). images forwards screenshots or other images from your conversation, to an agent or to the user. To the user without questions it is a report, one-way unless a quick check finds it clearly asks something. A worker or subagent messages only its parent (the conversation that started it). Agent requests require request {id, action: "reply", text}; message and final prose never complete them. To the user whose message you owe an answer, it is that answer (with its images and questions) and ends your run, unless an agent still waits for your answer or a branch whose reply or report you read in this run does. Sent from codemode or beside other calls in its tool round, it never ends the run.',
+          'Send a message to #id or @name; it does not wait for the recipient to answer. A busy recipient gets it after its current run, or during it with steer: true (the default for @ultimate). images forwards screenshots or other images from your conversation, to an agent or to the user. To the user without questions it is a report, one-way unless a quick check finds it clearly asks something. A worker or subagent messages only its parent (the conversation that started it). Agent requests require request {id, action: "reply", text}; message and final prose never complete them. To the user whose message you owe an answer, it is that answer (with its images and questions) and ends your run, unless an agent still waits for your answer or a branch whose reply or report you read in this run does. A typed user-question card ends the run after its whole tool round finishes, including nested scripts and neighbouring calls, even with outstanding agent requests; those requests stay open. Other messages sent from codemode or beside other calls in their tool round never end the run.',
         parameters: obj({
           to: str(),
           text: str({ minLength: 1 }),
