@@ -12,11 +12,14 @@ conversation as `#123` or `123`, a standing agent as `@name`, or `user`.
 - **Delivery.** An idle recipient wakes. A busy one gets a follow-up after its current run, or steering with
   `steer: true`, the default for @ultimate's messages and `false` for everyone else. A message to a concluded
   conversation resumes it.
-- **Answers.** With `reply` (the default) the recipient's final answer returns as a `board.reply`, steering the sender;
-  one answer to several of the sender's messages returns once and closes them all. An unanswered input returns a
-  `failed` reply, or `stopped` when a person pressed Stop. Answer directly instead of messaging the sender: a
-  reply-enabled message back to a sender whose message you have read and owe becomes that answer and ends your run. A message still queued is unread and never owed. `reply: false` is one-way: it wakes the
-  recipient and returns nothing.
+- **Agent requests.** `reply` (the default) creates a local request id. Only `request { id, action: 'reply', text }`
+  completes that agent request and returns a `board.reply` to the asker. Final prose and `message` never complete it.
+  A reply-enabled message to an agent whose request is owed is refused; `reply: false` sends a separate one-way note.
+  A stopped or failed input returns a failure notice. A successful final answer that ignores a request leaves it open.
+- **Continuing work.** `request { id, action: 'work' }` selects one outstanding request for delegated work and
+  acknowledges continuing work in this run, without closing it. Delegation with several eligible requests requires
+  explicit selection. One-way messages neither complete nor reassign requests. A single corrective nudge at final
+  yield reminds the agent of unacknowledged requests; it does not loop or silently close them.
 - **Images.** `images` forwards images from the sender's own conversation: `'latest'` takes the newest entry with
   images in the current turn (its input, or a tool result such as a screenshot since) and fails when there is none; an
   entry id names an older one. At most `maxImages`, each at most
@@ -51,14 +54,15 @@ report.**
   crosses it. The message card and the branch's final answer show the verdict as a
   chip. A landing concludes the branch and wakes the starter itself, asking through
   the `workspaces.branches` point this extension provides (`starter`, `underway`).
-- **Answers back down.** The primary agent's final answer goes to each branch whose reply or report was an input of
-  that run (not concluded, not messaged in the run) with `routed: true`, so a weigh-in reaches the branch. The run's
-  other inputs (the user's, another Ultimate's, a card) neither receive it nor keep it from a branch.
+- **Answers back down.** The primary agent's final answer goes to each branch whose explicit reply or report was an
+  input of that run (not concluded, not messaged in the run) with `routed: true`, so a weigh-in reaches the branch.
+  Ordinary one-way progress is not a report: it never makes a later user answer route down to that branch. Mixed runs
+  still return a weigh-in to genuine branch replies and reports.
 - **Results to the asker.** A branch, waking automation or reply-expected `tell` started by @ultimate can own a request.
-  New work takes it over if the run owes the request, reads its current owner's output or hears from its asker (their
-  newest open request). Only the current owner's result goes back. A branch's result is final once it is concluded;
-  local askers receive a normal early answer and then a one-way result. A local asker that is concluded by then (a
-  branch that landed) gets the result, or the notice that none will come, as a note, so it stays concluded.
+  New work takes it over if the run reads that request or its current owner's actual output; with several eligible
+  requests the agent must select one with `request work`. Hearing a one-way note from an asker does not transfer it.
+  Owner output and landing cards inform the agent but never complete the request: it explicitly replies by id.
+  A concluded local asker receives that reply, or a failure notice, as a note, so it stays concluded.
 - **Everything else wakes:** reply-enabled messages and one-way messages from anyone who is not the recipient's child or
   branch.
 
@@ -124,7 +128,7 @@ message is never the user's.
 
 - **Sender:** codemode `tools.tell({ project, text, reply? })` (@ultimate only) posts the target's `messages.remote`
   action, located as codemode's `{ project }` reads are (`lib/remote.ts`). A failed post throws a sentence naming the
-  project and machine. Telling an Ultimate whose question to you is still open is refused: answer it instead.
+  project and machine. A reply-enabled tell to an Ultimate whose request is still open is refused: use `request reply` by local id instead. A one-way tell is only a note.
 - **Target:** `messages.remote { key, text, reply, from: { project, machine } }` delivers to its own primary agent only,
   which reads `Message from @ultimate@<project> on <machine> (another project's Ultimate, not the user)`. A repeated key
   delivers once. A request that expects a reply is refused when the target has no route back to the sender (its
@@ -132,9 +136,9 @@ message is never the user's.
   arrive.
 - **One hop back:** with `reply`, the answer posts to the sender's
   `messages.remoteReply { key, text, failed, stopped?, interim? }` as a reply that expects none.
-- **The reply is the wait.** `board.serving` records one owner per request. An answer that hands a remote request on
-  arrives as an interim note and doesn't wake the asker. The current owner's final result closes the request and
-  wakes the asker. A reply-expected `tell` can own a branch's relay request; the remote result returns to that branch.
+- **The reply is the wait.** `board.serving` records one owner per request. Delegation and owner output keep the
+  original request open until the receiving agent uses `request reply`. A reply-expected `tell` can own a branch's
+  relay request; the receiving agent explicitly replies to that branch's local request id.
 - **Failures are loud.** Lost owners fail the request once. An answer that cannot be posted wakes the answering
   @ultimate with the cause and the undelivered text. Two Ultimates never loop: a reply expects no answer.
 - **Durable on the sender:** `tell` logs the message and creates the `messages.tell` effect task in one commit; the
@@ -181,7 +185,8 @@ Server side, imported in one direction (`log`, `images`, `addresses`, `questions
 
 - `server.ts`: wiring: the `message` tool, prompt section, hooks, actions, `MessagesApi` and the `workspaces.branches`
   point.
-- `send.ts`: `send()`, validation, receipts, and turning a message to a sender you owe into that answer.
+- `send.ts`: `send()`, validation, receipts, and turning a message to the user you owe into that answer.
+- `request.ts`: explicit agent-request completion, selection, receipts, and the single corrective nudge.
 - `delivery.ts`: the `board.delivery` task, owner-output admission and the `board.settle` task that waits for that input.
 - `route.ts`: the `board.route` task: notes, reports (weighed by the judge) and answers back down.
 - `judged.solid.tsx`: the judge's verdict chip on a message card and a branch's final answer.
