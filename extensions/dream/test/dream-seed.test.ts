@@ -265,7 +265,7 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
   expect(seed.counts).toEqual({
     memories: 3,
     todos: 1,
-    questions: 3,
+    questions: 2,
     automations: 1,
     scripts: 3,
   })
@@ -281,10 +281,14 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
       from: 1,
       questions: [
         { text: 'Choose 100?', kind: 'confirm' },
-        { text: 'Which 100?', kind: 'choice', options: [
-          { key: 'a', label: 'Keep' },
-          { key: 'b', label: 'Drop', recommended: true },
-        ] },
+        {
+          text: 'Which 100?',
+          kind: 'choice',
+          options: [
+            { key: 'a', label: 'Keep', detail: 'Stays as is.' },
+            { key: 'b', label: 'Drop', recommended: true },
+          ],
+        },
       ],
       conversation: 1,
       message: 100,
@@ -579,7 +583,8 @@ it('seeds a chapter without the optional to-dos extension', async () => {
   await f.source()
   const seed = await buildSeed(f.host, PREPARED)
   expect(seed.todos).toEqual([])
-  expect(seed.questions).toHaveLength(3)
+  expect(seed.questions).toHaveLength(2)
+  expect(seed.questions[0].questions).toHaveLength(2)
   await writeSeed(join(f.home, 'chapters', 'without-todos'), seed)
   await f.close()
   await prepareChapterRequest(f.home, 'without-todos')()
