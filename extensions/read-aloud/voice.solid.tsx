@@ -34,7 +34,7 @@ export const speech = createRoot(() => {
   const [voiced, setVoiced] = createSignal(voices.some())
   voices.subscribe(() => setVoiced(voices.some()))
   const localOn = () => voice() === 'local'
-  const openaiOn = () => voice() === 'openai' && keyed() === true
+  const openaiOn = () => voice() === 'openai'
   const fetched = (source: 'local' | 'openai') =>
     fetchedVoice({
       load: async (text, signal) => {
@@ -83,8 +83,7 @@ export const speech = createRoot(() => {
     addEventListener(
       type,
       () => {
-        if (voice() === null) return
-        if (localOn()) localVoice.unlock?.()
+        if (voice() === null || localOn()) localVoice.unlock?.()
         else if (openaiOn()) openai.unlock?.()
         else system.unlock?.()
       },
