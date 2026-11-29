@@ -633,6 +633,39 @@ it('refuses a request to a restricted recipient without completion while allowin
   expect((await f.log())!.messages[0].reply).toBe(false)
 })
 
+it('refreshes a numeric standing recipient before admitting a request', async () => {
+  const f = await fixture()
+  const agent = await f.recipient.agent(context)
+  let refreshed = false
+  f.provided.set('subagents', {
+    residents: async () => [{ name: 'scout', description: 'Custom restricted scout' }],
+    standing: async () => {
+      refreshed = true
+      await f.opened.harness.commit(
+        (tx) =>
+          configure(tx, f.recipient.id, {
+            tools: agent.tools.filter((tool) => tool.name !== 'request'),
+          }),
+        context,
+      )
+      return f.recipient.id
+    },
+  })
+  await f.opened.harness.commit(async (tx) => {
+    ;(await tx.doc(Standing, ROOT_CONVERSATION_ID)).scout = f.recipient.id
+  }, context)
+  await expect(
+    sendMessage(
+      f.host,
+      ROOT_CONVERSATION_ID,
+      { to: `#${f.recipient.id}`, text: 'Do work' },
+      context,
+    ),
+  ).rejects.toThrow('request completion tool is unavailable or denied')
+  expect(refreshed).toBe(true)
+  expect((await f.log())?.messages ?? []).toHaveLength(0)
+})
+
 it('atomically closes a delegated request on terminal owner failure', async () => {
   const f = await fixture()
   const id = await sendMessage(
