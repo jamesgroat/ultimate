@@ -40,6 +40,11 @@ Never claim a UI change works without an image of it.
 - After a load, a reload or an open, wait for the control you need (`{until: {ui: 'Open voice'}}`) before acting on
   it or calling anything stuck: a control that is not there yet is a read too early, not a bug. Only a failed `until`
   is evidence.
+- If a control is missing, use `{ui: 'query', text: '…'}` first and act on the ref it returns. A guessed label or
+  a stale page after a hot reload is the usual cause. Plain `aria-label` buttons are not ui-sdk controls: use a
+  scoped selector for those.
+- Never smoke-test a launcher or an endpoint that opens a URL or window against the user's live desktop. Stub it,
+  use a refused case, or reuse one window you opened for the real acceptance.
 - `click`, `fill` and `press` only when that interaction itself is under test, scoped to its card:
   `[data-entry-id="42"] button:has-text("Retry")`.
 - `eval` reads what no control holds (transcript text, layout, styles); one expression, or an async IIFE for
