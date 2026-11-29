@@ -11,7 +11,13 @@ import {
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable'
 import { CodingTools } from '@earendil-works/pi-durable/tools'
-import type { ConversationId, JsonObject, Submission, Tx } from '@earendil-works/pi-durable'
+import type {
+  ConversationHandle,
+  ConversationId,
+  JsonObject,
+  Submission,
+  Tx,
+} from '@earendil-works/pi-durable'
 import { afterAll, expect, it, vi } from 'vitest'
 import { context, prepareHarness } from '../../../../server/harness.ts'
 import { Metadata } from '../../../../server/metadata.ts'
@@ -1135,25 +1141,47 @@ async function concluding() {
   return { f, id }
 }
 
+async function seedServed(tx: Tx, asker: ConversationId, branch: ConversationId) {
+  const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
+  const message = log.next++
+  log.messages.push({
+    id: message,
+    from: asker,
+    to: ROOT_CONVERSATION_ID,
+    text: 'Delegated request',
+    at: 0,
+    reply: true,
+    state: 'delivered',
+  })
+  const assignedBy = (await tx.appendEntry(ROOT_CONVERSATION_ID, { kind: 'test.request' })).id
+  ;(await tx.doc(Serving, ROOT_CONVERSATION_ID)).owners[message] = {
+    request: { message, from: asker },
+    owner: { kind: 'branch', id: branch },
+    assignedBy,
+    pending: [],
+  }
+  return message
+}
+
 async function replyServed(
   f: Awaited<ReturnType<typeof fixture>>,
   request: number,
   asker: ConversationId,
   text: string,
 ) {
-  await f.opened.harness.commit(async (tx) => {
-    const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
-    log.messages.push({
-      id: request,
-      from: asker,
-      to: ROOT_CONVERSATION_ID,
-      text: 'Delegated request',
-      at: 0,
-      reply: true,
-      state: 'delivered',
-    })
-  }, context)
+  expect((await messageLog(f)).find((message) => message.id === request)).toMatchObject({
+    from: asker,
+    to: ROOT_CONVERSATION_ID,
+    reply: true,
+    state: 'delivered',
+  })
   await f.call(ROOT_CONVERSATION_ID, 'request', { id: request, action: 'reply', text })
+  expect((await messageLog(f)).find((message) => message.id === request)).toMatchObject({
+    from: asker,
+    to: ROOT_CONVERSATION_ID,
+    reply: true,
+    state: 'answered',
+  })
 }
 
 it.concurrent('notes a clean landing without a branch run, concludes and releases it, and wakes its starter once across replay', async () => {
@@ -1164,17 +1192,7 @@ it.concurrent('notes a clean landing without a branch run, concludes and release
   )
   const request = await f.opened.harness.commit(async (tx) => {
     ;(await tx.doc(Standing, ROOT_CONVERSATION_ID)).ultimate = ROOT_CONVERSATION_ID
-    const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
-    const { owners } = await tx.doc(Serving, ROOT_CONVERSATION_ID)
-    const message = log.next++
-    const assignedBy = (await tx.appendEntry(ROOT_CONVERSATION_ID, { kind: 'test.request' })).id
-    owners[message] = {
-      request: { message, from: asker.id },
-      owner: { kind: 'branch', id },
-      assignedBy,
-      pending: [],
-    }
-    return message
+    return seedServed(tx, asker.id, id)
   }, context)
   const workspace = (await f.service.get(id, context))!
   const task = f.service.Lander
@@ -1314,7 +1332,12 @@ const routed = (f: Awaited<ReturnType<typeof fixture>>, id: ConversationId) =>
       return true
     }, context)
   })
-async function landedWhileBusy() {
+async function landedWhileBusy(
+  beforeLanding?: (
+    f: Awaited<ReturnType<typeof concluding>>['f'],
+    id: ConversationId,
+  ) => Promise<void>,
+) {
   const { f, id } = await concluding()
   const open = await f.opened.harness.commit(async (tx) => {
     ;(await tx.doc(Standing, ROOT_CONVERSATION_ID)).ultimate = ROOT_CONVERSATION_ID
@@ -1331,6 +1354,7 @@ async function landedWhileBusy() {
     })
     return message
   }, context)
+  await beforeLanding?.(f, id)
   await f.service.submit(id, 'None', context)
   await submitted(f, id)
   await f.opened.root.waitForIdle(context)
@@ -1460,24 +1484,23 @@ it.concurrent('leaves a branch open when a newer submission was queued before th
   await submitted(f, id)
 })
 it.concurrent("gives the asker a landed branch's final reply instead of a lost-result notice", async () => {
-  const { f, id, open } = await landedWhileBusy()
-  const asker = await f.opened.harness.createConversation(
-    { ownership: { kind: 'ownerless' } },
-    context,
-  )
-  const request = await f.opened.harness.commit(async (tx) => {
-    const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
-    log.messages.find((m) => m.id === open)!.state = 'answered'
-    const { owners } = await tx.doc(Serving, ROOT_CONVERSATION_ID)
-    const message = log.next++
-    const assignedBy = (await tx.appendEntry(ROOT_CONVERSATION_ID, { kind: 'test.request' })).id
-    owners[message] = {
-      request: { message, from: asker.id },
-      owner: { kind: 'branch', id },
-      assignedBy,
-      pending: [],
-    }
-    return message
+  let asker!: ConversationHandle
+  let request!: number
+  const { f, id, open } = await landedWhileBusy(async (current, branch) => {
+    asker = await current.opened.harness.createConversation(
+      { ownership: { kind: 'ownerless' } },
+      context,
+    )
+    request = await current.opened.harness.commit((tx) => seedServed(tx, asker.id, branch), context)
+  })
+  expect((await messageLog(f)).find((message) => message.id === request)).toMatchObject({
+    state: 'delivered',
+    reply: true,
+  })
+  await f.opened.harness.commit(async (tx) => {
+    ;(await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages.find(
+      (message) => message.id === open,
+    )!.state = 'answered'
   }, context)
   await sendMessage(f.host, ROOT_CONVERSATION_ID, { to: `#${id}`, text: 'Anything left?' }, context)
   await until(async () =>
