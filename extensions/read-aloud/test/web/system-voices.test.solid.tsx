@@ -5,7 +5,9 @@ const harness = vi.hoisted(() => ({
   spoken: [] as string[],
   said: [] as string[],
   sources: [] as string[],
-  played: [] as string[],
+  requests: [] as { name: string; text?: string; voice?: string }[],
+  played: [] as { audio: number; src: string }[],
+  audioInstances: 0,
   fail: false,
   selection: null as 'system' | 'local' | 'openai' | null,
 }))
@@ -14,6 +16,7 @@ vi.mock('@/sdk/solid', async () => {
   return {
     api: {
       action: (ref: { name: string }, args: { text?: string; voice?: string }) => {
+        harness.requests.push({ name: ref.name, ...args })
         if (ref.name === 'speak' && args.text) {
           harness.spoken.push(args.text)
           harness.sources.push(args.voice!)
@@ -52,11 +55,12 @@ beforeEach(({ onTestFinished }) => {
   vi.stubGlobal(
     'Audio',
     class extends EventTarget {
+      id = harness.audioInstances++
       src = ''
       playbackRate = 1
       duration = 1
       play = () => {
-        harness.played.push(this.src)
+        harness.played.push({ audio: this.id, src: this.src })
         return Promise.resolve()
       }
       pause() {}
@@ -65,7 +69,9 @@ beforeEach(({ onTestFinished }) => {
   harness.spoken.length = 0
   harness.said.length = 0
   harness.sources.length = 0
+  harness.requests.length = 0
   harness.played.length = 0
+  harness.audioInstances = 0
   harness.fail = false
   vi.stubGlobal(
     'SpeechSynthesisUtterance',
@@ -82,12 +88,13 @@ beforeEach(({ onTestFinished }) => {
 const speakWith = async (
   synth: FakeSynth,
   selection: 'system' | 'local' | 'openai' | null = 'system',
+  capability: { keyed: boolean | undefined } = { keyed: true },
 ) => {
   vi.stubGlobal('speechSynthesis', synth)
   harness.selection = selection
   const { speech } = await import('../../voice.solid.tsx')
   const { splitSentences } = await import('../../speech.web.ts')
-  speech.setKeyed(true)
+  speech.setKeyed(capability.keyed)
   flush()
   const say = () => {
     speech.load('reply', [], true)
@@ -104,10 +111,16 @@ it.each([true, false])(
     const { speech, say } = await speakWith(synth, null)
     say()
     for (const type of ['pointerdown', 'pointerup', 'keydown']) dispatchEvent(new Event(type))
+    expect(harness.played).toEqual(
+      Array.from({ length: 3 }, () => ({
+        audio: 1,
+        src: 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==',
+      })),
+    )
     await Promise.resolve()
     expect(harness.sources).toEqual([])
+    expect(harness.requests).toEqual([])
     expect(harness.said).toEqual([])
-    expect(harness.played).toEqual([])
     expect(speech.state.get()).toMatchObject({ key: 'reply', index: 0, paused: true })
     speech.setLocal(configured)
     flush()
@@ -169,13 +182,24 @@ it('keeps Local selected while unavailable, pauses on failure and retries withou
   expect(speech.loadingVoice()).toBe(false)
 })
 
-it('speaks with OpenAI only when explicitly selected and a key is set', async () => {
-  const { speech, say } = await speakWith(new FakeSynth(), 'openai')
-  expect(speech.voice()).toBe('openai')
-  say()
-  await vi.waitFor(() => expect(harness.spoken).toEqual(['Hello there.']))
-  expect(harness.said).toEqual([])
-})
+it.each([undefined, false, true])(
+  'keeps persisted OpenAI on its fetched engine regardless of key capability (%s)',
+  async (capability) => {
+    const synth = new FakeSynth()
+    synth.voices = [{ name: 'Device voice' }]
+    const { speech, say } = await speakWith(synth, 'openai', { keyed: capability })
+    speech.setLocal(true)
+    flush()
+    expect(speech.voice()).toBe('openai')
+    expect(speech.keyed()).toBe(capability)
+    say()
+    await vi.waitFor(() => expect(harness.spoken).toEqual(['Hello there.']))
+    expect(harness.sources).toEqual(['cedar'])
+    expect(harness.said).toEqual([])
+    expect(harness.played).toEqual([])
+    speech.stop()
+  },
+)
 
 it('keeps the system voice when the browser has voices, including ones that load late', async () => {
   const synth = new FakeSynth()
