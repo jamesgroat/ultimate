@@ -163,6 +163,10 @@ are a conversation id, `'user'` or `'remote'`; `state` is `sent`, `delivered`, `
 - Each post emits `board.sent` `{ message, from, to, reply, steer }` (`MessageSent`), never the text; replies emit
   nothing.
 
+## User questions and explicit requests
+
+`ask {text, questions, images?}` is the native user-question tool. `message {to: 'user', text, questions, images?}` uses the same handler, validation, receipt and answer-card record. `ask` remains a direct model tool: its successful tool round ends the run and retains the question text as the settled answer. Neither user-question path, final prose nor a one-way update completes an explicit agent request; only `request {id, action: 'reply', text}` does.
+
 ## Actions and service
 
 - `remoteProgress({ project }) → { reachable, progress? }`: polls the project's `status/status` action with a short

@@ -9,6 +9,7 @@ import type {
   TaskId,
   Tx,
   ConversationId,
+  EntryId,
 } from '@earendil-works/pi-durable'
 import type { Context } from '@earendil-works/chord/context'
 import { defineDoc } from '@earendil-works/pi-durable'
@@ -43,6 +44,8 @@ export const Messages = defineDoc<{ messages: Message[]; next: number }>({
 })
 
 export type MessagesService = {
+  /** Read a settled answer, including the user-question text when its run ended with ask. */
+  answerText(tx: Tx, id: ConversationId, entry: EntryId): Promise<string>
   /**
    * Reply `text` from the user to open message `messageId`, from browser `device`; returns the reply's message
    * id. Records a `user.input` event. With `call` (a tool call), a receipt commits with the reply, and a replay of
