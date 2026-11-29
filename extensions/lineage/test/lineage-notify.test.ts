@@ -100,6 +100,33 @@ it('re-armed on an idle target, waits for its next answer instead of repeating o
 
 it('does not repeat an answer the caller already received as a reply', async () => {
   const { server } = await notifyFixture()
+  const route: FauxResponseFactory = (transcript) => {
+    server.host.faux!.appendResponses([route])
+    const last = transcript.messages.findLast((message) => message.role !== 'system')!
+    const text = textOf(last.content)
+    for (const [command, tool] of [
+      ['SEND ', 'message'],
+      ['NOTIFY ', 'notify'],
+    ])
+      if (last.role === 'user' && text.startsWith(command))
+        return fauxAssistantMessage([fauxToolCall(tool, JSON.parse(text.slice(command.length)))], {
+          stopReason: 'toolUse',
+        })
+    const request = /^Message from [\s\S]*\nAgent request (\d+):/.exec(text)
+    if (last.role === 'user' && request)
+      return fauxAssistantMessage(
+        [
+          fauxToolCall('request', {
+            id: Number(request[1]),
+            action: 'reply',
+            text: `echo ${text}`,
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      )
+    return fauxAssistantMessage(last.role === 'toolResult' ? `Tool: ${text}` : `echo ${text}`)
+  }
+  server.host.faux!.setResponses([route])
   const other = await second(server)
   await ask(
     server,
