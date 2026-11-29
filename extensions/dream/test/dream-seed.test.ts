@@ -323,7 +323,10 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
       text: `Recreate script A1 (Watch it): Watch the build · prompt: Summarise · tested run file and state: ${join(f.home, '.ultimate/automations', basename(f.home), 'A1')}/run and state/`,
       owner: 'ultimate',
     },
-    { text: 'Recreate script A2 (Stopped): Ignore', owner: 'ultimate' },
+    {
+      text: `Recreate script A2 (Stopped): Ignore · tested run file and state: ${join(f.home, '.ultimate/automations', basename(f.home), 'A2')}/run and state/`,
+      owner: 'ultimate',
+    },
   ])
   expect(after.todos.next).toBe(5)
   const cards = (await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages
