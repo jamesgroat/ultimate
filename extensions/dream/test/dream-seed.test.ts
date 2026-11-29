@@ -33,10 +33,50 @@ import {
   createTestExtensionHost,
 } from '../../../test/helpers.ts'
 
+import { legacyReceipts } from './fixtures/legacy-receipts.ts'
+
 const openedHosts: OpenHost[] = []
 afterEach(async () => {
   for (const opened of openedHosts.splice(0)) await opened.close()
 })
+
+it.each(legacyReceipts)(
+  'opens a legacy chapter with $name without reseeding or losing its ask',
+  async ({ receipt, next }) => {
+    const f = await fixture()
+    await f.source()
+    const seed = await buildSeed(f.host, PREPARED)
+    await writeSeed(f.host.chapter.dir, { ...seed, automations: [], transfers: [] })
+    const Old = defineDoc<{ applied?: number; automations: string[]; scripts?: string[] }>({
+      kind: 'dream.seed',
+      version: 1,
+      scope: 'conversation',
+      history: 'latest',
+      fork: 'initial',
+      checkpointWhen: () => false,
+      initial: () => ({ automations: [] }),
+    })
+    await f.harness.commit(async (tx) => {
+      Object.assign(await tx.doc(Old, ROOT_CONVERSATION_ID), receipt)
+      Object.assign(await tx.doc(Next, ROOT_CONVERSATION_ID), next)
+    }, context)
+    const messages = await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context)
+    for (let i = 0; i < 2; i++) {
+      await f.close()
+      await f.open()
+      expect(await f.harness.snapshot(Next, ROOT_CONVERSATION_ID, context)).toEqual(next)
+      expect(await f.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)).toEqual({
+        ...receipt,
+        ...(receipt.scripts !== undefined
+          ? {
+              scripts: Object.fromEntries(receipt.scripts.map((id) => [id, { status: 'applied' }])),
+            }
+          : {}),
+      })
+      expect(await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context)).toEqual(messages)
+    }
+  },
+)
 
 it('retains applied script receipts when opening a version 1 seed document', async () => {
   const f = await fixture()
