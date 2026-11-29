@@ -398,25 +398,9 @@ export default function messages(host: ExtensionHost) {
         // Pi upstream: @earendil-works/pi-durable@1.7.0 — patched transactional beforeInput hook.
         beforeInput: (_input, api) => openQuestionsNote(api.tx, api.conversationId, Date.now()),
         afterTools: async (assistant, _results, api, ctx) => {
-          const asked = await host.harness().commit(async (tx) => {
-            const model = (await tx.entry(assistant))?.model?.[0]
-            const calls =
-              model?.role === 'assistant'
-                ? model.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : []))
-                : []
-            const card = (await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages.find(
-              (message) =>
-                message.from === api.conversationId &&
-                message.to === 'user' &&
-                message.reply &&
-                message.questions?.length &&
-                message.call !== undefined &&
-                calls.some((id) => message.call === id || message.call!.startsWith(`${id}/`)),
-            )
-            if (!card) return false
-            ;(await tx.doc(AskAnswers, api.conversationId)).answers[assistant] = card.text
-            return true
-          }, ctx)
+          const asked =
+            (await api.snapshot(AskAnswers, api.conversationId, ctx))?.answers[assistant] !==
+            undefined
           if (!asked) return undefined
           await observeRun(api.conversationId, api.taskId, ctx)
           return { tasks: [hookTask(EndRun, null)] }
