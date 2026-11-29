@@ -24,7 +24,20 @@ export const SeedState = defineDoc<{
 }>({
   kind: 'dream.seed',
   checkpointWhen: checkpointEvery(100),
-  version: 1,
+  version: 2,
+  migrate: (value) => {
+    const legacy = value as unknown as {
+      applied?: number
+      automations: string[]
+      scripts?: string[] | Record<string, { status: 'applied' | 'failed'; error?: string }>
+    }
+    return {
+      ...legacy,
+      scripts: Array.isArray(legacy.scripts)
+        ? Object.fromEntries(legacy.scripts.map((id) => [id, { status: 'applied' as const }]))
+        : legacy.scripts,
+    }
+  },
   scope: 'conversation',
   history: 'latest',
   fork: 'initial',
