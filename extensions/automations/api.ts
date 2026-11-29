@@ -4,12 +4,12 @@ import { defineApi } from '../../shared/extension-api.ts'
 import type { EventRecord, EventToken } from '../../shared/events.ts'
 import type { Automation, AutomationListItem, CreateArgs } from './types.shared.ts'
 export type { ScriptTransfer } from './transfer.ts'
-import type { ScriptTransfer } from './transfer.ts'
+import type { LegacyScriptTransfer, ScriptTransfer } from './transfer.ts'
 export type AutomationsService = {
   /** Snapshot enabled and paused scripts with portable standing subscribers and local source paths. */
   exportScripts(): Promise<ScriptTransfer[]>
   /** Copy a script and state, then activate without briefing its watcher. Idempotent by transfer key. */
-  adoptScript(transfer: ScriptTransfer, key: string): Promise<Automation>
+  adoptScript(transfer: ScriptTransfer | LegacyScriptTransfer, key: string): Promise<Automation>
   /** Create an automation as the tool's create does; `subscribers` stand in for a caller. Commits. */
   create(args: CreateArgs): Promise<Automation>
   /** Delete a record, retiring its scheduler; files and conversations remain. Commits. */
