@@ -492,7 +492,11 @@ it('keeps listing and supervising scripts after a reload bumps the ledger versio
   const source = await readFile(file, 'utf8')
   const loaded = () => app.extensions.info().find((e) => e.name === 'automations')!.server!.loadedAt
   const previous = loaded()
-  const bumped = source.replace('  version: 3,\n  scope: ', '  version: 4,\n  scope: ')
+  const version = Automations.definition.version
+  const bumped = source.replace(
+    `  version: ${version},\n  scope: `,
+    `  version: ${version + 1},\n  scope: `,
+  )
   expect(bumped).not.toBe(source)
   await writeFile(file, bumped)
   app.vite.watcher.emit('change', file)
@@ -502,7 +506,7 @@ it('keeps listing and supervising scripts after a reload bumps the ledger versio
     const now = await get()
     return now.alive && now.script!.pid !== before.script!.pid
   })
-  // The new token migrates the ledger to version 4 on its next write; the supervisor must use it too.
+  // The new token migrates the ledger on its next write; the supervisor must use it too.
   await call(app, 'pause', sub.id)
   await until(async () => !!(await get()).script!.exitedAt)
   expect(await get()).toMatchObject({ enabled: false, script: { state: 'stopped' } })
