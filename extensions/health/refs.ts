@@ -1,5 +1,19 @@
 /** Health in the browser: this machine's model provider health, which the status line warns about. Browser-safe. */
+import { docRef } from '../../shared/extension-api.ts'
 import { defineEvent } from '../../shared/events.ts'
+
+/** An actionable provider outage, updated in place until a real call succeeds. */
+export type Outage = {
+  provider: string
+  since: number
+  updated: number
+  failure: 'billing' | 'usage' | 'auth'
+  resetsAt?: number
+}
+/** Open outages in this project, one per provider. */
+export type Outages = { providers: Record<string, Outage> }
+/** Persisted native Inbox episodes. */
+export const OutagesDoc = docRef<Outages>('health.outages')
 
 /** One provider's health on this machine. */
 export interface ProviderHealth {
