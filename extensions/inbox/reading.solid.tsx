@@ -101,7 +101,11 @@ export function Reading(props: { entry: Entry; now: number; phone: boolean; onBa
             </span>
           </header>
           <h2 class="mt-3 text-[17px] leading-7 font-semibold tracking-[-0.01em]">
-            <Markdown text={asOneParagraph(text().title)} without={['img']} />
+            <Markdown
+              origin={props.entry.item?.origin}
+              text={asOneParagraph(text().title)}
+              without={['img']}
+            />
           </h2>
           <Show when={text().body}>
             {(body) => <Body class="mt-1 px-0 py-0 text-[15px] leading-6" text={body()} />}
