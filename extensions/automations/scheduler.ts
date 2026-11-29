@@ -247,13 +247,39 @@ export function scheduler(
   const retiredSchedulerOnly = terminal
   const Scheduler = defineTask<
     { id: string },
-    PlanFromNow | { phase: 'sleep'; until: number } | FireOnceOnWake,
+    PlanFromNow | { phase: 'sleep'; until: number } | FireOnceOnWake | { phase: 'legacy-check' },
     null
   >({
     name: 'ultimate.automation-scheduler',
-    version: 1,
+    version: 2,
+    migrate: (input, checkpoint) => ({
+      input: input as { id: string },
+      checkpoint:
+        (checkpoint as { phase: string }).phase === 'check'
+          ? { phase: 'legacy-check' }
+          : (checkpoint as PlanFromNow | { phase: 'sleep'; until: number } | FireOnceOnWake),
+    }),
     initial: () => ({ phase: 'plan' }),
     phases: {
+      'legacy-check': (task, runtime, context) =>
+        runtime.commit(async (tx) => {
+          const a = (await tx.doc(Automations)).automations[task.input.id]
+          if (!a?.enabled || a.scheduler !== task.id) return retiredSchedulerOnly
+          delete a.nextAt
+          if (!a.schedule || a.schedule.kind === 'at') {
+            a.enabled = false
+            delete a.scheduler
+            if (a.script) {
+              a.script.state = 'stopped'
+              a.script.error = a.schedule
+                ? 'Legacy one-shot check settled without replay; owner review required before resuming.'
+                : 'Legacy check has no schedule; owner review required before resuming.'
+            }
+            return retiredSchedulerOnly
+          }
+          a.nextAt = nextAt(a.schedule, runtime.now(), a.script?.legacyCheck?.at)
+          return { status: 'running', checkpoint: { phase: 'sleep', until: a.nextAt } }
+        }, context),
       plan: (task, runtime, context) =>
         runtime.commit(async (tx) => {
           const a = (await tx.doc(Automations)).automations[task.input.id]
