@@ -106,7 +106,8 @@ function setVisibility(state: DocumentVisibilityState) {
   flush()
 }
 
-import { registry, store } from '../../../../web/src/sdk/client.ts'
+import { registry, store, uiState } from '../../../../web/src/sdk/client.ts'
+import { shellKeys } from '../../../../web/src/sdk/actions.ts'
 import { OpeningBar, Rail } from '../../rail.solid.tsx'
 
 const agent = createAgent()
@@ -179,12 +180,24 @@ it('lists projects by name, leaves the current project unfocusable, and an agent
   expect(document.activeElement).toBe(rows[1])
   rows[1].blur()
   flush()
+  const inbox = container.querySelector<HTMLAnchorElement>(
+    'a[aria-label^="Open Ultimate Eval’s Inbox"]',
+  )!
+  expect([inbox.getAttribute('href'), inbox.title, inbox.textContent]).toEqual([
+    'http://127.0.0.1:4748/?inbox=',
+    'Open Ultimate Eval’s Inbox · http://127.0.0.1:4748',
+    '2',
+  ])
 
   rail(container)!.dispatchEvent(new MouseEvent('mouseenter'))
   await advance(149)
   expect(container.textContent).not.toContain('working')
   await advance(1)
   expect(container.textContent).toContain('2 for you · 1 working')
+  const footer = [...container.querySelectorAll('span')].find(
+    (element) => element.textContent === '2 for you',
+  )!
+  expect(footer.closest('a, button')).toBeNull()
   await expectDistinctAgentNames(agent)
 
   const current = agent
@@ -357,6 +370,31 @@ it('polls the list every 4 s and the shared pin every 30 s, only while the tab i
   expect([calls('list'), calls('pin')]).toEqual(stopped)
 })
 
+it('groups configured remote machines under their name, marking one whose status is unavailable', async () => {
+  harness.projects = [
+    ...harness.projects,
+    { name: 'mining', machine: 'omarchy', url: 'http://omarchy:4747', current: false, busy: 1 },
+    {
+      name: 'vault',
+      machine: 'vault',
+      url: 'https://vault.ts.net',
+      current: false,
+      unavailable: true,
+    },
+  ]
+  const container = await mount()
+  await openRail(container)
+  expect(
+    [...container.querySelectorAll('nav .section-label')].map((label) => label.textContent),
+  ).toEqual(['Projects', 'This machine', 'omarchy', 'vault'])
+  const vault = container.querySelector<HTMLAnchorElement>('a[data-project="vault"]')!
+  expect([vault.getAttribute('href'), vault.parentElement?.title]).toEqual([
+    'https://vault.ts.net',
+    'Vault · vault · :443 · unavailable',
+  ])
+  expect(vault.textContent).toContain('unavailable')
+})
+
 it('gives way to another extension’s rail and to a phone', async () => {
   const container = await mount()
   expect(container.querySelector('nav')).not.toBeNull()
@@ -382,6 +420,56 @@ it('gives way to another extension’s rail and to a phone', async () => {
   await advance(60_000)
   expect(calls('list') + calls('pin')).toBe(beside)
   await registry.setLoaders({})
+})
+
+it('an agent opens this instance’s Inbox from its count without leaving the page', async () => {
+  harness.projects[0].questions = 1
+  const container = await mount()
+  const link = container.querySelector<HTMLAnchorElement>('a[aria-label^="Open Ultimate’s Inbox"]')!
+  expect(link.href).toBe('http://127.0.0.1:4747/?inbox=')
+  expect(link.parentElement?.closest('a')).toBeNull()
+  const control = agent
+    .snapshot()
+    .find((entry) => !entry.offPage && entry.label === link.ariaLabel)!
+  const pressed = agent.act({ steps: [{ ref: control.ref, action: 'press' }] })
+  await advance(100)
+  expect(await pressed).toMatchObject({ ok: true })
+  expect(uiState.get(shellKeys.surface)).toBe('inbox')
+  expect(container.textContent).not.toContain('opening…')
+})
+
+it('keeps same-named remote Inbox links isolated by machine and leaves aggregate counts informational', async () => {
+  harness.projects = [
+    {
+      name: 'my-app',
+      url: 'https://first.example:4747',
+      machine: 'first',
+      current: false,
+      questions: 2,
+    },
+    {
+      name: 'my-app',
+      url: 'https://second.example:4747',
+      machine: 'second',
+      current: false,
+      questions: 3,
+    },
+  ]
+  const container = await mount()
+  await openRail(container)
+  const links = [
+    ...container.querySelectorAll<HTMLAnchorElement>('a[aria-label^="Open My App’s Inbox"]'),
+  ]
+  expect(links.map((link) => link.href)).toEqual([
+    'https://first.example:4747/?inbox=',
+    'https://second.example:4747/?inbox=',
+  ])
+  expect(new Set(links.map((link) => link.ariaLabel)).size).toBe(2)
+  const aggregate = [...container.querySelectorAll('span')].find(
+    (element) => element.textContent === '5 for you',
+  )!
+  expect(aggregate.closest('a, button')).toBeNull()
+  await expectDistinctAgentNames(agent)
 })
 
 it('shows the opening bar after a click until the page is left, shown again, or 15 s pass', async ({

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { onLoopback, shownPort, target } from '../links.web.ts'
+import { inboxTarget, onLoopback, shownPort, target } from '../links.web.ts'
 import type { RunningProject } from '../refs.ts'
 
 const published: RunningProject = {
@@ -32,4 +32,25 @@ it('goes to the page’s own host on the Tailscale port from a tailnet page, and
   expect(target(published, tailnet)).toBe('https://my-machine.tail1234.ts.net:4752/')
   expect(target(unpublished, tailnet)).toBeUndefined()
   expect([shownPort(published, tailnet), shownPort(unpublished, tailnet)]).toEqual([':4752', '—'])
+})
+
+it('links a count to the same instance’s Inbox, and to none where the instance has no link', () => {
+  expect(inboxTarget(published, loopback)).toBe('http://127.0.0.1:4747/?inbox=')
+  expect(inboxTarget(published, tailnet)).toBe('https://my-machine.tail1234.ts.net:4752/?inbox=')
+  expect(inboxTarget(unpublished, tailnet)).toBeUndefined()
+})
+
+it('uses configured remote URLs and their ports from loopback and tailnet pages', () => {
+  for (const [url, port] of [
+    ['http://other-machine.tail1234.ts.net:4847', ':4847'],
+    ['https://other-machine.tail1234.ts.net:4947', ':4947'],
+    ['https://other-machine.tail1234.ts.net', ':443'],
+    ['http://other-machine.tail1234.ts.net', ':80'],
+  ]) {
+    const remote: RunningProject = { name: 'my-app', machine: 'other-machine', url, current: false }
+    for (const page of [loopback, tailnet]) {
+      expect(target(remote, page)).toBe(url)
+      expect(shownPort(remote, page)).toBe(port)
+    }
+  }
 })
