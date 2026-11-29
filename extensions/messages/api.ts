@@ -36,7 +36,32 @@ export const AskedCalls = defineDoc<{ calls: string[] }>({
 export const Messages = defineDoc<{ messages: Message[]; next: number }>({
   kind: MessagesDoc.kind,
   checkpointWhen: checkpointEvery(100),
-  version: 1,
+  version: 2,
+  migrate: (value) => {
+    const data = value as unknown as { messages: Message[]; next: number }
+    return {
+      ...data,
+      messages: data.messages.map((message) => {
+        const source = message.carried as
+          | Message['carried']
+          | { chapter: string; id: number; from: Message['from'] }
+        if (!source || !('id' in source)) return message
+        if (typeof source.chapter !== 'string' || !Number.isSafeInteger(source.id))
+          throw new Error('Invalid legacy carried card source')
+        if (typeof source.from === 'number' && Number.isSafeInteger(source.from))
+          return {
+            ...message,
+            carried: { chapter: source.chapter, message: source.id, conversation: source.from },
+          }
+        if (source.from === 'user' || source.from === 'remote')
+          return {
+            ...message,
+            carried: { chapter: source.chapter, legacy: { id: source.id, from: source.from } },
+          }
+        throw new Error('Invalid legacy carried card sender')
+      }),
+    }
+  },
   scope: 'conversation',
   history: 'latest',
   fork: 'initial',

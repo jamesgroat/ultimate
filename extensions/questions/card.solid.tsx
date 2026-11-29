@@ -25,6 +25,7 @@ import {
 import { deadline } from '../../lib/timers.shared.ts'
 import type { Cancel } from '../../lib/timers.shared.ts'
 import { MessagesDoc } from '../messages/refs.ts'
+import type { CarriedSource } from '../messages/refs.ts'
 import { keyCard, openQuestions, waitsOnUser } from './open.web.ts'
 import type { Message } from './open.web.ts'
 import type { EntryRecord } from '@earendil-works/pi-durable'
@@ -93,6 +94,11 @@ type CardProps = {
   sendLabel?: string
 }
 
+const carriedLabel = (source: CarriedSource) =>
+  'legacy' in source
+    ? `message #${source.legacy.id}, ${source.legacy.from} (legacy source; context unavailable)`
+    : `message #${source.message}, conversation #${source.conversation}`
+
 export function MessageQuestions(props: CardProps) {
   return (
     <Show when={waitsOnUser(props.message) && props.message.id} keyed>
@@ -101,9 +107,8 @@ export function MessageQuestions(props: CardProps) {
           <Show when={props.message.carried}>
             {(source) => (
               <p class="px-3 py-2 text-xs text-muted-foreground">
-                Carried from {source().chapter}, message #{source().message}, conversation #
-                {source().conversation}. Answers go to Ultimate. The original side chat and replay
-                are unavailable here.
+                Carried from {source().chapter}, {carriedLabel(source())}. Answers go to Ultimate.
+                The original side chat and replay are unavailable here.
               </p>
             )}
           </Show>

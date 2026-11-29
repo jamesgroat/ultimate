@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
+import type { ConversationId } from '@earendil-works/pi-durable'
 import { defineDoc, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { chapterScriptsRoot } from '../../lib/chapters.ts'
@@ -98,6 +99,13 @@ export async function buildSeed(host: ExtensionHost, prepared: Prepared): Promis
           conversation: message.from,
           message: message.id,
         })
+      else if (message.questions?.length && (message.from === 'user' || message.from === 'remote'))
+        questions.push({
+          text: message.text,
+          ref,
+          questions: message.questions,
+          source: { chapter: host.chapter.name, legacy: { id: message.id, from: message.from } },
+        })
       else questions.push({ text: message.text, ref })
     }
     for (const slug of about)
@@ -191,7 +199,56 @@ const optionsText = (options: NonNullable<Seed['questions'][number]['options']>)
     )
     .join('; ')
 
-export const writeSeed = (dir: string, seed: Seed) => writeJson(join(dir, 'seed.json'), seed)
+export const writeSeed = (dir: string, seed: Seed) =>
+  writeJson(join(dir, 'seed.json'), { ...seed, version: 2 })
+
+function readSeedQuestions(seed: Seed): Seed['questions'] {
+  if (!Array.isArray(seed.questions)) throw new Error('Invalid seed questions')
+  return seed.questions.map((item): Seed['questions'][number] => {
+    if (!item || typeof item.text !== 'string') throw new Error('Invalid seed question')
+    if (item.questions !== undefined && !Array.isArray(item.questions))
+      throw new Error('Invalid typed seed questions')
+    const old = item as typeof item & { id?: number; from?: number | 'user' | 'remote' }
+    if (old.id !== undefined) {
+      if (!Number.isSafeInteger(old.id)) throw new Error('Invalid legacy seed message')
+      if (typeof old.from === 'number' && Number.isSafeInteger(old.from))
+        return {
+          ...item,
+          ref: `#${old.id}`,
+          message: old.id,
+          conversation: old.from as ConversationId,
+        }
+      if (old.from === 'user' || old.from === 'remote')
+        return {
+          ...item,
+          ref: `#${old.id}`,
+          source: { chapter: seed.from.name, legacy: { id: old.id, from: old.from } },
+        }
+      throw new Error(`Invalid legacy seed sender for message ${old.id}`)
+    }
+    if (typeof item.ref !== 'string') throw new Error('Invalid seed question reference')
+    if (item.questions?.length) {
+      const source = item.source
+      const validSource = source
+        ? typeof source.chapter === 'string' &&
+          ('legacy' in source
+            ? Number.isSafeInteger(source.legacy.id) &&
+              (source.legacy.from === 'remote' || source.legacy.from === 'user')
+            : Number.isSafeInteger(source.message) && Number.isSafeInteger(source.conversation))
+        : Number.isSafeInteger(item.message) && Number.isSafeInteger(item.conversation)
+      if (!validSource) throw new Error(`Invalid typed seed card source (${item.ref})`)
+    }
+    return item
+  })
+}
+
+const transferId = (transfer: NonNullable<Seed['transfers']>[number]) => {
+  if (!transfer || !transfer.automation || typeof transfer.source !== 'string')
+    throw new Error('Invalid chapter script transfer envelope')
+  const id = 'id' in transfer ? transfer.id : transfer.automation.id
+  if (typeof id !== 'string' || !id) throw new Error('Invalid chapter script transfer ID')
+  return id
+}
 
 function chapterText(host: ExtensionHost, seed: Seed) {
   const { from } = seed
@@ -215,6 +272,8 @@ function chapterText(host: ExtensionHost, seed: Seed) {
 export async function applySeed(host: ExtensionHost) {
   const seed = await readJson<Seed | undefined>(join(host.chapter.dir, 'seed.json'), undefined)
   if (!seed) return undefined
+  if (seed.version !== undefined && seed.version !== 2)
+    throw new Error('Unsupported chapter seed version')
   const harness = host.harness()
   const state = await harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)
   const obsoleteUnappliedSeed = state?.applied === undefined && !Array.isArray(seed.learned)
@@ -224,6 +283,7 @@ export async function applySeed(host: ExtensionHost) {
     )
     return undefined
   }
+  seed.questions = readSeedQuestions(seed)
   if (state?.applied === undefined) {
     const ultimate = (await harness.conversation(
       await host.need(SubagentsApi).standing('ultimate', context),
@@ -247,8 +307,7 @@ export async function applySeed(host: ExtensionHost) {
           ...seed.scripts
             .filter(
               (item) =>
-                item.scope !== 'project' &&
-                !seed.transfers?.some((t) => t.automation.id === item.id),
+                item.scope !== 'project' && !seed.transfers?.some((t) => transferId(t) === item.id),
             )
             .map(({ id, name, ask, prompt, agent }) => ({
               owner: 'ultimate' as const,
@@ -266,7 +325,7 @@ export async function applySeed(host: ExtensionHost) {
       const log = await tx.doc(Messages, ROOT_CONVERSATION_ID)
       for (const item of seed.questions) {
         if (!item.questions?.length) continue
-        if (item.conversation === undefined || item.message === undefined)
+        if (!item.source && (item.conversation === undefined || item.message === undefined))
           throw new Error('Carried card has no source conversation or message')
         log.messages.push({
           id: log.next++,
@@ -277,10 +336,10 @@ export async function applySeed(host: ExtensionHost) {
           reply: true,
           state: 'delivered',
           questions: item.questions,
-          carried: {
+          carried: item.source ?? {
             chapter: seed.from.name,
-            message: item.message,
-            conversation: item.conversation,
+            message: item.message!,
+            conversation: item.conversation!,
           },
         })
       }
@@ -322,7 +381,7 @@ export async function applySeed(host: ExtensionHost) {
     }, context)
   }
   for (const transfer of seed.transfers ?? []) {
-    const id = transfer.automation.id
+    const id = transferId(transfer)
     const receipt = await harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)
     if (receipt?.scripts?.[id]) continue
     let error: string | undefined

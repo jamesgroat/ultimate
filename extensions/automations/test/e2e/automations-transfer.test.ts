@@ -126,7 +126,7 @@ it('transfers enabled and paused user/project executables and state once without
   const get = async () => (await app!.harness.snapshot(Automations, context))!.automations
   expect(await app.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)).toMatchObject({
     scripts: Object.fromEntries(
-      seed.transfers!.map((t) => [t.automation.id, { status: 'applied' }]),
+      seed.transfers!.map((t) => ['id' in t ? t.id : t.automation.id, { status: 'applied' }]),
     ),
   })
   await until(async () =>
