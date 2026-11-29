@@ -1,4 +1,4 @@
-import { createEffect, createRoot, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
 import { api, errorMessage, ROOT, useUiState } from '@/sdk/solid'
 import { animationFrames } from '../../lib/timers.shared.ts'
 import { cell } from '../../lib/cell.web.ts'
@@ -14,9 +14,9 @@ const GEMINI_REQUESTS = 3
 export const BLOCKED = 'Tap ▶ to let this page play sound'
 
 export const speech = createRoot(() => {
-  const [voice, setVoice] = useUiState<'system' | 'openai' | 'gemini' | 'local'>(
+  const [storedSelection, setVoice] = useUiState<'system' | 'openai' | 'local' | 'gemini' | null>(
     'ext.read-aloud.voice',
-    'openai',
+    null,
   )
   const [storedVoice, setOpenaiVoice] = useUiState('ext.read-aloud.openai-voice', 'cedar')
   const openaiVoice = (): OpenAiVoice => {
@@ -31,7 +31,10 @@ export const speech = createRoot(() => {
   const [rate, setRate] = useUiState('ext.read-aloud.rate', 1.1)
   const [keyed, setKeyed] = createSignal<boolean | undefined>()
   const [geminiKeyed, setGeminiKeyed] = createSignal<boolean | undefined>()
-  const [local, setLocal] = createSignal(false)
+  const [local, setLocal] = createSignal<boolean | undefined>()
+  const voice = createMemo(
+    () => storedSelection() ?? (local() === undefined ? null : local() ? 'local' : 'system'),
+  )
   const [loadingVoice, setLoadingVoice] = createSignal(false)
   const [warming, setWarming] = createSignal(false)
   const failure = cell<{ key?: string; message: string } | undefined>(undefined)
@@ -45,17 +48,13 @@ export const speech = createRoot(() => {
     const geminiReady = geminiKeyed() === true
     if (voice() === 'gemini' && geminiReady) return 'gemini'
     if (voice() === 'openai' && openaiReady) return 'openai'
-    if (voiced()) return undefined
-    if (openaiReady) return 'openai'
-    return geminiReady ? 'gemini' : undefined
+    return undefined
   }
   const serverVoice = (): ServerVoice | 'local' | undefined => {
     if (localOn()) return 'local'
     if (voice() === 'gemini' && geminiKeyed() !== false) return geminiVoice()
     if (voice() === 'openai' && keyed() !== false) return openaiVoice()
-    const using = voiced() ? undefined : provider()
-    if (using === 'openai') return openaiVoice()
-    return using === 'gemini' ? geminiVoice() : undefined
+    return undefined
   }
   const fetched = (name: string, slots: number | undefined, voiceNow: () => ServerVoice | 'local') =>
     fetchedVoice({
@@ -84,21 +83,33 @@ export const speech = createRoot(() => {
   const gemini = fetched('Gemini', GEMINI_REQUESTS, geminiVoice)
   const system = systemVoice()
   let holding = () => false
+  let awaitingSelection = false
   const player = createPlayer({
     rate,
     enabled: () => true,
-    listening: () => holding(),
+    listening: () => {
+      awaitingSelection = voice() === null
+      return awaitingSelection || holding()
+    },
     frame: animationFrames,
     engine: () => {
       const using = provider()
       return using === 'local' ? localVoice : using === 'openai' ? openai : using === 'gemini' ? gemini : system
     },
   })
-  createEffect(provider, () => player.switched())
+  const source = createMemo(() =>
+    voice() === null ? null : provider() ?? 'system',
+  )
+  createEffect(source, (selected) => {
+    if (selected === null) return
+    player.switched()
+    if (awaitingSelection) player.resume()
+  })
   for (const type of ['pointerdown', 'pointerup', 'keydown'] as const)
     addEventListener(
       type,
       () => {
+        if (voice() === null) return
         if (localOn()) localVoice.unlock?.()
         else {
         openai.unlock?.()

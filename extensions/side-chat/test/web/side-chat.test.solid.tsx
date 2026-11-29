@@ -21,7 +21,22 @@ const harness = vi.hoisted(() => ({
   speechReply: undefined as Promise<Response> | undefined,
   endGate: undefined as Promise<void> | undefined,
   desktop: false,
+  kokoro: false,
+  transcribes: false,
+  speechStatusGate: undefined as Promise<void> | undefined,
 }))
+vi.hoisted(() => {
+  vi.stubGlobal(
+    'Audio',
+    class extends EventTarget {
+      src = ''
+      playbackRate = 1
+      duration = 1
+      play = () => Promise.resolve()
+      pause() {}
+    },
+  )
+})
 vi.mock('@/sdk/solid', async (original) => ({
   ...(await original<typeof import('@/sdk/solid')>()),
   useViewport: () => () => (harness.desktop ? 'desktop' : 'phone'),
@@ -38,13 +53,17 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
   const subscriptions = (harness.server = fakeSubscriptions(harness.sources))
   const fetch = answerReadsWith(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = input as string
+    if (path === '/api/extensions/read-aloud/actions/status') {
+      await harness.speechStatusGate
+      return Response.json({ result: { openai: true, local: harness.kokoro } })
+    }
     if (path === '/api/extensions/read-aloud/actions/speak' && harness.speechReply)
       return harness.speechReply
     const name = /^\/api\/extensions\/side-chat\/actions\/(\w+)$/.exec(path)?.[1]
     if (name === 'status') {
       await harness.statusGate
       return Response.json({
-        result: { forkable: harness.forkable, route: 'text', transcribes: false },
+        result: { forkable: harness.forkable, route: 'text', transcribes: harness.transcribes },
       })
     }
     if (!name) return subscriptions.handle(path, init) ?? Response.json({ result: null })
@@ -92,6 +111,7 @@ import {
   Composer,
   ComposerRedirect,
   ExtensionName,
+  events,
   openPanel,
   Panels,
   ScopedConversation,
@@ -157,6 +177,11 @@ beforeEach(async ({ onTestFinished }) => {
   harness.endGate = undefined
   harness.desktop = false
   harness.speechReply = undefined
+  harness.kokoro = false
+  harness.transcribes = false
+  harness.speechStatusGate = undefined
+  speech.setVoice(null)
+  speech.setLocal(false)
   utterances.length = 0
   speech.stop()
   composeIn(undefined)
@@ -213,6 +238,57 @@ const ended = (reason: SideChatEndReason, summary?: string) => ({
       },
     },
   },
+})
+
+it('an unset voice waits for authoritative TTS configuration, ignoring local STT status', async () => {
+  harness.kokoro = true
+  harness.transcribes = true
+  const configuration = Promise.withResolvers<void>()
+  harness.speechStatusGate = configuration.promise
+  harness.speechReply = new Promise(() => undefined)
+  speech.setLocal(undefined)
+  renderSolid(() => (
+    <ExtensionName value="side-chat">
+      <SideChatOverlay />
+    </ExtensionName>
+  ))
+  setSideChatOpen(true)
+  await settle()
+  const key = 'unset-configuration'
+  dock.player.load(key, splitSentences('A cold local voice.', true).sentences, false)
+  dock.player.play(0)
+  await settle()
+  expect(playerState()).toMatchObject({ key, index: 0, paused: true })
+  expect(utterances).toEqual([])
+  configuration.resolve()
+  await settle()
+  expect(speech.voice()).toBe('local')
+  expect(speech.keyed()).toBe(true)
+  expect(speech.loadingVoice()).toBe(true)
+  expect(playerState()).toMatchObject({ key, index: 0, playing: true })
+  expect(utterances).toEqual([])
+  speech.stop()
+})
+
+it('absent Kokoro keeps browser speech despite an OpenAI key and local transcription readiness', async () => {
+  harness.transcribes = true
+  renderSolid(() => (
+    <ExtensionName value="side-chat">
+      <SideChatOverlay />
+    </ExtensionName>
+  ))
+  events.emit('secrets:changed', { name: 'OPENAI_API_KEY' })
+  await settle()
+  expect(speech.voice()).toBe('system')
+  expect(speech.keyed()).toBe(true)
+  const key = 'absent-kokoro'
+  dock.player.load(key, splitSentences('Browser only.', true).sentences, false)
+  dock.player.play(0)
+  await settle()
+  expect(speech.openaiOn()).toBe(false)
+  expect(utterances).toHaveLength(1)
+  expect(speech.loadingVoice()).toBe(false)
+  speech.stop()
 })
 
 it('offers no box until the source is known, and opening it takes focus from the main box until then', async () => {
@@ -430,14 +506,12 @@ it.each(['typed', 'silent talk'] as const)(
 it('shows local speech loading and retry, clearing only its own speech error', async ({
   onTestFinished,
 }) => {
-  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
   const previousVoice = speech.voice()
   onTestFinished(() => {
     speech.stop()
     speech.failure.set(undefined)
     speech.setVoice(previousVoice)
     flush()
-    play.mockRestore()
   })
   const view = renderSolid(() => (
     <ExtensionName value="side-chat">
