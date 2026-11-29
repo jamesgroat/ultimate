@@ -478,7 +478,7 @@ export const actions = {
       const missing = unmentioned(
         doc.prepared.handoff,
         await openConversations(host, tx),
-        await openQuestions(tx),
+        await openQuestions(tx, host.chapter.name),
         ultimate.id,
       )
       await ultimate.admit(tx, {
