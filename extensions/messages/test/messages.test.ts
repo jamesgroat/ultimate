@@ -41,6 +41,7 @@ import { Metadata } from '../../../server/metadata.ts'
 import { emit } from '../../../server/events.ts'
 import messagesExtension, { actions } from '../server.ts'
 import { sendResult } from '../delivery.ts'
+import { answerText } from '../answer.ts'
 import { dropped } from '../outcomes.ts'
 import { Serving, Started } from '../addresses.ts'
 import pauseExtension, { actions as pauseActions } from '../../pause/server.ts'
@@ -370,6 +371,25 @@ async function fixture(
       return fauxAssistantMessage([fauxToolCall('request', JSON.parse(command.slice(8)))], {
         stopReason: 'toolUse',
       })
+    if (last.role === 'user' && command.startsWith('CARDCASE ')) {
+      const { tool, neighbour } = JSON.parse(command.slice(9)) as {
+        tool: string
+        neighbour: boolean
+      }
+      return fauxAssistantMessage(
+        [
+          fauxToolCall(tool, {
+            ...(tool === 'message' ? { to: 'user' } : {}),
+            text: 'Card explanation',
+            questions: [{ text: 'Ship it?', kind: 'confirm' }],
+          }),
+          ...(neighbour
+            ? [fauxToolCall('message', { to: '#1', text: 'Adjacent progress', reply: false })]
+            : []),
+        ],
+        { stopReason: 'toolUse' },
+      )
+    }
     if (last.role === 'user' && command === 'NATIVECARD')
       return fauxAssistantMessage(
         [
@@ -575,6 +595,51 @@ async function replies(f: Awaited<ReturnType<typeof fixture>>) {
   const entries = view.entries.filter((e) => e.kind === 'board.reply')
   return entries
 }
+it.each([
+  { tool: 'ask', neighbour: false },
+  { tool: 'ask', neighbour: true },
+  { tool: 'message', neighbour: false },
+  { tool: 'message', neighbour: true },
+])(
+  'settles $tool user cards with neighbour=$neighbour while retaining the owed agent request',
+  async ({ tool, neighbour }) => {
+    const f = await fixture()
+    const command = `CARDCASE ${JSON.stringify({ tool, neighbour })}`
+    await f.send(`#${f.recipient.id}`, command)
+    await f.recipient.waitForIdle(context)
+    const log = (await f.log())!.messages
+    const request = log.find((m) => m.text === command)!
+    expect(request).toMatchObject({ state: 'delivered', reply: true })
+    expect(log.find((m) => m.text === 'Card explanation')).toMatchObject({
+      to: 'user',
+      reply: true,
+      questions: [{ text: 'Ship it?', kind: 'confirm' }],
+    })
+    expect(log.some((m) => m.text === 'Adjacent progress')).toBe(neighbour)
+    const view = await f.recipient.context(context)
+    expect(view.entries.at(-1)?.kind).toBe('pi.tool-result')
+    const answer = view.entries.findLast((entry) => entry.model?.[0]?.role === 'assistant')!
+    expect(
+      await f.opened.harness.commit(
+        (tx) => f.service().answerText(tx, f.recipient.id, answer.id),
+        context,
+      ),
+    ).toBe('Card explanation')
+    expect(await replies(f)).toEqual([])
+    await (
+      await f.recipient.submit(
+        {
+          type: 'input',
+          content: `REQUEST ${JSON.stringify({ id: request.id, action: 'reply', text: 'Explicit completion' })}`,
+        },
+        context,
+      )
+    ).wait(context)
+    await until(async () => (await replies(f)).length === 1)
+    expect((await f.log())!.messages.find((m) => m.id === request.id)?.state).toBe('answered')
+  },
+)
+
 it('native ask admits the same typed user card without completing the explicit agent request that woke it', async () => {
   const f = await fixture()
   await f.send(`#${f.recipient.id}`, 'NATIVECARD')
@@ -1638,7 +1703,7 @@ it('has no posting action at the installed codemode boundary', async () => {
     await server.close()
   }
 })
-it('keeps sequential and parallel message calls distinct within one codemode script', async () => {
+it('keeps nested message calls distinct, finishes the script, then settles its card round before another model turn', async () => {
   const server = await codemodeFixture()
   try {
     await server.harness.commit(async (tx) => {
@@ -1665,6 +1730,18 @@ it('keeps sequential and parallel message calls distinct within one codemode scr
         ],
         { stopReason: 'toolUse' },
       ),
+      fauxAssistantMessage('Complete'),
+    ])
+    await (
+      await server.root.submit({ type: 'input', content: 'Send four messages' }, context)
+    ).wait(context)
+    const nested = await server.root.context(context)
+    expect(nested.entries.at(-1)?.kind).toBe('pi.tool-result')
+    const nestedAnswer = nested.entries.findLast((entry) => entry.model?.[0]?.role === 'assistant')!
+    expect(
+      await server.harness.commit((tx) => answerText(tx, server.root.id, nestedAnswer.id), context),
+    ).toBe('Sequential 1')
+    server.host.faux!.setResponses([
       fauxAssistantMessage(
         [
           fauxToolCall(
@@ -1678,7 +1755,7 @@ it('keeps sequential and parallel message calls distinct within one codemode scr
       fauxAssistantMessage('Complete'),
     ])
     await (
-      await server.root.submit({ type: 'input', content: 'Send four messages' }, context)
+      await server.root.submit({ type: 'input', content: 'Send the direct card' }, context)
     ).wait(context)
     const log = await server.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context)
     expect(log?.messages.map((m) => m.text).toSorted()).toEqual([
@@ -1705,7 +1782,7 @@ it('keeps sequential and parallel message calls distinct within one codemode scr
     expect(
       (await server.harness.snapshot(AskedCalls, server.root.id, context))?.calls.toSorted(),
     ).toEqual(['m', 'script/c1', 'script/c2', 'script/c3', 'script/c4'])
-    // The script's nested messages could not end the run; the direct message did, before 'Complete'.
+    // Every nested call finished before its round ended; the later direct card ends its own round too.
     const view = await server.root.context(context)
     expect(view.entries.at(-1)?.kind).toBe('pi.tool-result')
   } finally {

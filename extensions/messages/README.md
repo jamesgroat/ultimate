@@ -165,7 +165,7 @@ are a conversation id, `'user'` or `'remote'`; `state` is `sent`, `delivered`, `
 
 ## User questions and explicit requests
 
-`ask {text, questions, images?}` is the native user-question tool. `message {to: 'user', text, questions, images?}` uses the same handler, validation, receipt and answer-card record. `ask` remains a direct model tool: its successful tool round ends the run and retains the question text as the settled answer. Neither user-question path, final prose nor a one-way update completes an explicit agent request; only `request {id, action: 'reply', text}` does.
+`ask {text, questions, images?}` is the native user-question tool. `message {to: 'user', text, questions, images?}` uses the same handler, validation, receipt, answer-card record and post-tool settlement. A successful typed card ends its tool round, including neighbouring calls, even when an agent request is still owed; `answerText()` retains the admitted card text. `ask` remains direct-only. A nested `message` finishes its script and the rest of that tool round before the shared settlement ends the run. Neither user-question path, final prose nor a one-way update completes an explicit agent request; only `request {id, action: 'reply', text}` does.
 
 ## Actions and service
 
