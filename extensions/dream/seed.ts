@@ -12,6 +12,7 @@ import type { MemoryItem } from '../lineage/refs.ts'
 import { TodosApi } from '../todos/api.ts'
 import { Memory, Roots } from '../lineage/api.ts'
 import { Messages } from '../messages/api.ts'
+import type { Question } from '../messages/refs.ts'
 import type { Automation } from '../automations/types.shared.ts'
 import { AutomationsApi } from '../automations/api.ts'
 import { BuiltInDoc, PauseDoc } from './built-ins.ts'
@@ -247,12 +248,58 @@ const optionsText = (options: NonNullable<Seed['questions'][number]['options']>)
 export const writeSeed = (dir: string, seed: Seed) =>
   writeJson(join(dir, 'seed.json'), { ...seed, version: 3 })
 
+function validateSeedQuestions(value: unknown): void {
+  if (!Array.isArray(value)) throw new Error('Invalid typed seed questions')
+  for (const [index, item] of value.entries()) {
+    const invalid = () => new Error(`Invalid typed seed question ${index + 1}`)
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw invalid()
+    const question = item as Question
+    if (
+      typeof question.text !== 'string' ||
+      !question.text.trim() ||
+      !['choice', 'multi', 'confirm', 'text', 'scale'].includes(question.kind) ||
+      (question.ref !== undefined && typeof question.ref !== 'string') ||
+      (question.placeholder !== undefined && typeof question.placeholder !== 'string')
+    )
+      throw invalid()
+    if (question.options !== undefined) {
+      if (!Array.isArray(question.options)) throw invalid()
+      for (const option of question.options) {
+        if (
+          !option ||
+          typeof option !== 'object' ||
+          Array.isArray(option) ||
+          typeof option.label !== 'string' ||
+          !option.label.trim() ||
+          (option.key !== undefined && typeof option.key !== 'string') ||
+          (option.detail !== undefined && typeof option.detail !== 'string') ||
+          (option.preview !== undefined && typeof option.preview !== 'string') ||
+          (option.recommended !== undefined && typeof option.recommended !== 'boolean')
+        )
+          throw invalid()
+      }
+    }
+    if (question.scale !== undefined) {
+      const scale = question.scale
+      if (
+        !scale ||
+        typeof scale !== 'object' ||
+        Array.isArray(scale) ||
+        !Number.isSafeInteger(scale.min) ||
+        !Number.isSafeInteger(scale.max) ||
+        (scale.low !== undefined && typeof scale.low !== 'string') ||
+        (scale.high !== undefined && typeof scale.high !== 'string')
+      )
+        throw invalid()
+    }
+  }
+}
+
 function readSeedQuestions(seed: Seed): Seed['questions'] {
   if (!Array.isArray(seed.questions)) throw new Error('Invalid seed questions')
   return seed.questions.map((item): Seed['questions'][number] => {
     if (!item || typeof item.text !== 'string') throw new Error('Invalid seed question')
-    if (item.questions !== undefined && !Array.isArray(item.questions))
-      throw new Error('Invalid typed seed questions')
+    if (item.questions !== undefined) validateSeedQuestions(item.questions)
     const old = item as Omit<typeof item, 'from'> & {
       id?: number
       from?: number | 'user' | 'remote'

@@ -85,6 +85,15 @@ it('opens a legacy fork seed without open-work metadata and preserves typed deta
     },
     { text: 'Score', kind: 'scale' as const, scale: { min: 1, max: 7, low: 'Low', high: 'High' } },
     { text: 'Explain', kind: 'text' as const, placeholder: 'Original hint' },
+    { text: 'Confirm', kind: 'confirm' as const, ref: '4' },
+    {
+      text: 'Select several',
+      kind: 'multi' as const,
+      options: [
+        { label: 'First', key: 'b', detail: '', preview: '', recommended: false },
+        { label: 'Second', key: 'c', detail: 'Original multi detail', preview: '*Original*' },
+      ],
+    },
   ]
   const { open: _open, ...oldSeed } = seed
   await writeJson(join(f.home, 'chapters', 'legacy-cards', 'seed.json'), {
@@ -130,6 +139,38 @@ it('opens a legacy fork seed without open-work metadata and preserves typed deta
     expect((await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages).toEqual(
       cards,
     )
+  }
+})
+
+it('rejects malformed typed contents in legacy and current cards before any application writes', async () => {
+  const f = await fixture()
+  await f.source()
+  const seed = await buildSeed(f.host, PREPARED)
+  const before = await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context)
+  const receipt = await f.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)
+  const valid = { kind: 'confirm', text: 'Original valid question' }
+  const malformed = [
+    [null],
+    [valid, { kind: 'unknown', text: 'Invalid kind' }],
+    [{ kind: 'text', text: 42 }],
+    [{ kind: 'choice', text: 'Pick', options: 'not an array' }],
+    [{ kind: 'choice', text: 'Pick', options: [null] }],
+    [{ kind: 'choice', text: 'Pick', options: [{ label: 42 }] }],
+  ]
+  for (const source of [
+    { id: 41, from: 1 },
+    { id: 41, from: 'remote' },
+    { ref: '#41', message: 41, conversation: 1 },
+  ]) {
+    for (const questions of malformed) {
+      await writeJson(join(f.host.chapter.dir, 'seed.json'), {
+        ...seed,
+        questions: [{ ...source, text: 'Old', questions }],
+      })
+      await expect(applySeed(f.host)).rejects.toThrow('Invalid typed seed question')
+      expect(await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context)).toEqual(before)
+      expect(await f.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)).toEqual(receipt)
+    }
   }
 })
 
