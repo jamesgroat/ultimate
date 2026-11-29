@@ -1,11 +1,19 @@
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { exec } from '../../../lib/exec.ts'
+import { localCommand, transcribeLocally } from '../../../lib/transcribe.ts'
 import type { ExtensionHost } from '../../../server/extensions.ts'
 import { localTranscript, localTranscriptionStatus } from '../local.ts'
 
 vi.mock('../../../lib/exec.ts', () => ({ exec: vi.fn<typeof exec>() }))
-afterEach(() => vi.restoreAllMocks())
+vi.mock('../../../lib/transcribe.ts', () => ({
+  localCommand: vi.fn<typeof localCommand>(async () => undefined),
+  transcribeLocally: vi.fn<typeof transcribeLocally>(),
+}))
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.mocked(localCommand).mockResolvedValue(undefined)
+})
 
 const clip = { data: Buffer.from('clip').toString('base64'), mimeType: 'audio/mp4' }
 const signal = new AbortController().signal
@@ -21,6 +29,19 @@ const fixture = () => {
   } as unknown as ExtensionHost
   return { host, invoke }
 }
+
+it('prefers the configured local command and never retries a command failure through Parakeet or paid transcription', async () => {
+  const { host, invoke } = fixture()
+  vi.mocked(localCommand).mockResolvedValue('local-transcriber')
+  vi.mocked(transcribeLocally).mockResolvedValue('command words')
+  expect(await localTranscriptionStatus(host, signal)).toEqual({ ready: true })
+  expect(await localTranscript(host, clip, signal)).toBe('command words')
+  expect(transcribeLocally).toHaveBeenCalledWith('local-transcriber', expect.any(Blob), signal)
+  vi.mocked(transcribeLocally).mockRejectedValue(new Error('command failed'))
+  await expect(localTranscript(host, clip, signal)).rejects.toThrow('command failed')
+  expect(invoke).not.toHaveBeenCalled()
+  expect(exec).not.toHaveBeenCalled()
+})
 
 it('converts recordings to Parakeet PCM16 without Smart Turn and cleans up', async () => {
   let output = ''
