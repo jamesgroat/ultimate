@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, untrack } from 'solid-js'
 import { api, errorMessage, ROOT, useUiState } from '@/sdk/solid'
 import { animationFrames } from '../../lib/timers.shared.ts'
 import { cell } from '../../lib/cell.web.ts'
@@ -62,14 +62,15 @@ export const speech = createRoot(() => {
   let holding = () => false
   let awaitingSelection = false
   const player = createPlayer({
-    rate,
+    rate: () => untrack(rate),
     enabled: () => true,
-    listening: () => {
-      awaitingSelection = voice() === null
-      return awaitingSelection || holding()
-    },
+    listening: () =>
+      untrack(() => {
+        awaitingSelection = voice() === null
+        return awaitingSelection || holding()
+      }),
     frame: animationFrames,
-    engine: () => (localOn() ? localVoice : openaiOn() ? openai : system),
+    engine: () => untrack(() => (localOn() ? localVoice : openaiOn() ? openai : system)),
   })
   const source = createMemo(() =>
     voice() === null ? null : localOn() ? 'local' : openaiOn() ? 'openai' : 'system',
