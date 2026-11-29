@@ -3,7 +3,7 @@
  * and the sounds read, and the event of a question to the user. Browser-safe.
  * Stored identifiers keep the board prefix because history, tasks and events persist under them.
  */
-import type { ConversationId, EntryId } from '@earendil-works/pi-durable'
+import type { ConversationId, EntryId, SubmissionId } from '@earendil-works/pi-durable'
 import { actionRef, docRef } from '../../shared/extension-api.ts'
 import { defineEvent } from '../../shared/events.ts'
 import type { Judged, Remote } from '../entries/refs.ts'
@@ -44,6 +44,8 @@ export type Message = {
   state: 'sent' | 'delivered' | 'answered' | 'dismissed' | 'failed' | 'stopped'
   entry?: EntryId
   answer?: EntryId
+  /** The run that explicitly completed this request, before its final answer entry existed. */
+  replyRun?: SubmissionId
   error?: string
   /** The tool call that sent it: `message`'s or `branch`'s own id, `<script>/<n>` for a nested codemode call. */
   call?: string

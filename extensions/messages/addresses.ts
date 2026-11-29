@@ -253,6 +253,14 @@ export async function servesLine(
     .join('')
 }
 
+export async function requireRequestTool(host: ExtensionHost, id: ConversationId, ctx: Context) {
+  const agent = await (await host.harness().conversation(id, ctx))?.agent(ctx)
+  if (!agent?.tools.some((tool) => tool.name === 'request'))
+    throw new Error(
+      `#${id} cannot accept a reply-expected request: its request completion tool is unavailable or denied. Send a one-way note instead.`,
+    )
+}
+
 export async function parentOf(host: ExtensionHost, id: ConversationId, ctx: Context) {
   const owner = (await host.harness().commit((tx) => tx.conversation(id), ctx))?.owner
     ?.conversationId

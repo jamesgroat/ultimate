@@ -13,7 +13,14 @@ import type { Device } from '../../shared/events.ts'
 import { resolveImages } from './images.ts'
 import type { ImagesRef } from './images.ts'
 import { append } from './log.ts'
-import { parentOf, resolveRecipient, senderName, serve, starterOf } from './addresses.ts'
+import {
+  parentOf,
+  requireRequestTool,
+  resolveRecipient,
+  senderName,
+  serve,
+  starterOf,
+} from './addresses.ts'
 import { delivery } from './delivery.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 
@@ -112,6 +119,9 @@ export async function send(
       `A worker or subagent messages only its parent (#${parent}), the conversation that started it. Answer agent requests with request {id, action: 'reply', text}, never message to the asker.`,
     )
   const to = await resolveRecipient(host, input.to, from, ctx)
+  if (from !== 'user' && typeof to === 'number' && input.reply !== false)
+    await requireRequestTool(host, to, ctx)
+  const informs = (await options.informs?.()) ?? false
   const fromLabel = via
     ? `user (settled for them by @ultimate, from what they said in its chat)`
     : await senderName(host, from, ctx)
@@ -186,7 +196,7 @@ export async function send(
       from,
       to,
       text: input.text + imageNote,
-      reply: input.reply ?? true,
+      reply: !informs && (input.reply ?? true),
       state: to === 'user' ? 'delivered' : 'sent',
       ...(re === undefined ? {} : { re }),
       ...(callId === undefined ? {} : { call: callId }),

@@ -271,11 +271,16 @@ export default function messages(host: ExtensionHost) {
   })
   host.implement(Replies, {
     replied: async (from, to, entry, ctx) =>
-      Boolean(
-        (await host.harness().snapshot(Messages, ROOT_CONVERSATION_ID, ctx))?.messages.some(
-          (m) => m.from === from && m.to === to && m.answer === entry,
-        ),
-      ),
+      host.harness().commit(async (tx) => {
+        for (const message of (await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages) {
+          if (message.from !== from || message.to !== to) continue
+          if (message.answer === entry) return true
+          if (message.replyRun === undefined) continue
+          const run = await tx.submission(message.replyRun)
+          if (run?.type === 'input' && run.status === 'done' && run.answer === entry) return true
+        }
+        return false
+      }, ctx),
     messaged: async (from, after) => {
       const found = new Set<ConversationId>()
       for (let since = after; ;) {

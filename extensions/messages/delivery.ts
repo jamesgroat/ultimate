@@ -58,7 +58,7 @@ export function delivery(host: ExtensionHost) {
       note: boolean
       fromLabel: string
       toLabel: string
-      reply?: { message: Message; failed: boolean; stopped?: boolean }
+      reply?: { message: Message; failed: boolean; stopped?: boolean; serves?: string }
     },
     | { phase: 'deliver'; submission?: SubmissionId }
     | { phase: 'settled' }
@@ -422,6 +422,7 @@ export function delivery(host: ExtensionHost) {
               from: m.from,
               text: m.text,
               failed,
+              delivery: task.input.note ? 'note' : 'steer',
               ...(stopped ? { stopped } : {}),
               ...(replayStableImages.length ? { images: replayStableImages.length } : {}),
               ...(m.remote ? { remote: m.remote } : {}),
@@ -630,10 +631,18 @@ export function settle(host: ExtensionHost) {
         }
         await runtime.commit(async (tx) => {
           if (outcome?.status === 'done') {
-            for (const record of Object.values(
-              (await tx.doc(Serving, ROOT_CONVERSATION_ID)).owners,
-            ))
+            const { owners } = await tx.doc(Serving, ROOT_CONVERSATION_ID)
+            const concluded = await host.need(ConversationsApi).concludedIn(tx)
+            for (const [key, record] of Object.entries(owners)) {
+              if (!record.pending.includes(submission)) continue
               record.pending = record.pending.filter((id) => id !== submission)
+              if (
+                !record.pending.length &&
+                (record.owner.kind === 'tell' ||
+                  (record.owner.kind === 'branch' && concluded.has(record.owner.id)))
+              )
+                delete owners[key]
+            }
             return terminal
           }
           await retireOutput(
@@ -663,7 +672,14 @@ export async function sendResult(
     interim,
     failed,
     reply,
-  }: { answer?: EntryId; interim?: boolean; failed?: boolean; reply?: boolean },
+    replyRun,
+  }: {
+    answer?: EntryId
+    interim?: boolean
+    failed?: boolean
+    reply?: boolean
+    replyRun?: SubmissionId
+  },
 ) {
   const { messages } = await tx.doc(Messages, ROOT_CONVERSATION_ID)
   if (answer !== undefined && !interim && !failed) {
@@ -680,12 +696,17 @@ export async function sendResult(
     state: failed ? 'failed' : 'sent',
     re: request.message,
     ...(answer === undefined ? {} : { answer, routed: answer }),
+    ...(replyRun === undefined ? {} : { replyRun }),
     ...(interim ? { interim: true } : {}),
     ...(failed ? { error: text } : {}),
     ...(remote ? { remote } : {}),
   })
   const original = messages.find((m) => m.id === request.message)
-  if (!interim && original && isOpen(original)) original.ownerSettled = true
+  if (!interim && original && isOpen(original)) {
+    original.ownerSettled = true
+    original.state = failed ? 'failed' : 'answered'
+    if (failed) original.error = text
+  }
   if (!remote && !reply)
     await host.emit(tx, MessageSent, {
       message: message.id,
@@ -709,7 +730,15 @@ export async function sendResult(
       note: askerConcluded,
       fromLabel,
       toLabel: remote ? remoteLabel(remote) : reply ? fromLabel : `#${request.from}`,
-      ...(remote || reply ? { reply: { message, failed: failed ?? false } } : {}),
+      ...(remote || reply
+        ? {
+            reply: {
+              message,
+              failed: failed ?? false,
+              serves: await servesLine(tx, from, request.from),
+            },
+          }
+        : {}),
     },
     { conversationId: ROOT_CONVERSATION_ID, ownership: { kind: 'conversation' }, background: true },
   )
