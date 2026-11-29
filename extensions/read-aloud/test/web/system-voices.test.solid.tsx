@@ -45,6 +45,8 @@ class FakeSynth extends EventTarget {
 }
 
 beforeEach(({ onTestFinished }) => {
+  const warnings = vi.spyOn(console, 'warn')
+  onTestFinished(() => warnings.mockRestore())
   const listeners = vi.spyOn(globalThis, 'addEventListener')
   onTestFinished(() => {
     for (const [type, listener, options] of listeners.mock.calls)
@@ -128,6 +130,7 @@ it.each([true, false])(
     expect(speech.loadingVoice()).toBe(configured)
     expect(harness.said).toEqual(configured ? [] : ['Hello there.'])
     expect(speech.items()).toHaveLength(1)
+    expect(console.warn).not.toHaveBeenCalled()
     speech.stop()
   },
 )
@@ -197,6 +200,7 @@ it.each([undefined, false, true])(
     expect(harness.sources).toEqual(['cedar'])
     expect(harness.said).toEqual([])
     expect(harness.played).toEqual([])
+    expect(console.warn).not.toHaveBeenCalled()
     speech.stop()
   },
 )

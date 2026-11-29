@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, untrack } from 'solid-js'
 import { api, errorMessage, ROOT, useUiState } from '@/sdk/solid'
 import { animationFrames } from '../../lib/timers.shared.ts'
 import { cell } from '../../lib/cell.web.ts'
@@ -48,13 +48,16 @@ export const speech = createRoot(() => {
     if (voice() === 'openai') return 'openai'
     return undefined
   }
-  const serverVoice = (): ServerVoice | 'local' | undefined => {
-    if (localOn()) return 'local'
+  const serverVoice = (): ServerVoice | undefined => {
     if (voice() === 'gemini' && geminiKeyed() !== false) return geminiVoice()
     if (voice() === 'openai' && keyed() !== false) return openaiVoice()
     return undefined
   }
-  const fetched = (name: string, slots: number | undefined, voiceNow: () => ServerVoice | 'local') =>
+  const fetched = (
+    name: string,
+    slots: number | undefined,
+    voiceNow: () => ServerVoice | 'local',
+  ) =>
     fetchedVoice({
       load: async (text, signal) => {
         const { audio, mimeType } = await api.action(
@@ -83,21 +86,27 @@ export const speech = createRoot(() => {
   let holding = () => false
   let awaitingSelection = false
   const player = createPlayer({
-    rate,
+    rate: () => untrack(rate),
     enabled: () => true,
-    listening: () => {
-      awaitingSelection = voice() === null
-      return awaitingSelection || holding()
-    },
+    listening: () =>
+      untrack(() => {
+        awaitingSelection = voice() === null
+        return awaitingSelection || holding()
+      }),
     frame: animationFrames,
-    engine: () => {
-      const using = provider()
-      return using === 'local' ? localVoice : using === 'openai' ? openai : using === 'gemini' ? gemini : system
-    },
+    engine: () =>
+      untrack(() => {
+        const using = provider()
+        return using === 'local'
+          ? localVoice
+          : using === 'openai'
+            ? openai
+            : using === 'gemini'
+              ? gemini
+              : system
+      }),
   })
-  const source = createMemo(() =>
-    voice() === null ? null : provider() ?? 'system',
-  )
+  const source = createMemo(() => (voice() === null ? null : (provider() ?? 'system')))
   createEffect(source, (selected) => {
     if (selected === null) return
     player.switched()
@@ -141,6 +150,7 @@ export const speech = createRoot(() => {
     local,
     setLocal,
     localOn,
+    openaiOn: () => voice() === 'openai',
     voice,
     setVoice,
     openaiVoice,

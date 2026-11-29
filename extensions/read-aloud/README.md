@@ -18,7 +18,9 @@ selected audio element synchronously, before any server work, for phone playback
   streams, keeps a word clock, learns how fast each speed really speaks, waits until idle, steps by sentence or
   paragraph. A source can pass a hold (Side chat holds playback while it records): a sentence that would start then waits,
   paused, for that source to resume it. Side chat and the speaker both play through it;
-  `ui.solid.tsx` is the contract other extensions use.
+  `ui.solid.tsx` is the contract other extensions use. Player operations sample the current engine, hold and rate
+  imperatively for each sentence; these snapshots are not subscriptions or frozen initial values. A separate tracked
+  source effect switches the engine and resumes a queue held for pending configuration.
 - **The voices:** the browser's `speechSynthesis`; OpenAI's Realtime `gpt-realtime-2.1-mini` (`openai-voice.ts`), with
   the `OPENAI_API_KEY` secret or an API key Pi's `openai` provider holds; or Gemini's `gemini-3.8-flash-tts`
   (`gemini-voice.ts`), one request per clause with the `GEMINI_API_KEY` secret. Both server voices go through the
