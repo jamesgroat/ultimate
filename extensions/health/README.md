@@ -1,5 +1,16 @@
 Warns you in the status line when a model provider stops working on this machine. It tracks whether each model provider works on this machine, from every real response, and reports a failing one to the `setup` status-line item.
 
+## Inbox outage episodes
+
+Health owns the durable root document `health.outages`. Billing, authentication and explicit usage exhaustion
+open one native Inbox item per provider. Repeated failures update that episode without changing its age or key;
+a real successful call removes it. No notice posting or repeated messages are involved. The document survives
+restarts and contains only the provider, failure class, timestamps and an optional reset time, never raw errors.
+`HealthApi.report` accepts sanitised service outcomes; classifier native and service calls report through it,
+without changing classifier pause, retry-header or Judge behaviour. Reports also record the sanitised health
+sample and announce aggregate state changes, so `providers()` and `health.changed` see service outcomes too. Ordinary transient rate limits do not open an episode.
+Login changes still reset health samples, but only a successful call resolves an outage.
+
 ## What is stored
 
 One file per machine, `~/.ultimate/health.json`, written by every Ultimate home of the user:
