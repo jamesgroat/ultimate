@@ -326,7 +326,7 @@ it('keeps typed drafts without recording them, and records a person picking and 
   await uiState.flush()
   expect(harness.writers).toEqual(['person'])
   card.querySelector<HTMLButtonElement>('[aria-label="Send 1 of 2: answer to message 8"]')!.click()
-  await vi.advanceTimersByTimeAsync(3000)
+  await vi.advanceTimersByTimeAsync(8000)
   expect(harness.actions).toEqual([
     {
       name: 'answer',
@@ -388,7 +388,7 @@ it('lets an agent choose, undo a send, send again, and dismiss another card', as
   await vi.advanceTimersByTimeAsync(3000)
   expect(harness.actions).toEqual([])
   await press('Send 1 of 2: answer to message 5')
-  await vi.advanceTimersByTimeAsync(3000)
+  await vi.advanceTimersByTimeAsync(8000)
   await press('Dismiss message 6')
   expect(harness.actions).toEqual([
     {
@@ -434,7 +434,7 @@ it('isolates equal remote and local IDs and routes confirmed answers and dismiss
   )
   await press(`Option 2 · Status line · question 1 · message ${identity}`)
   await press(`Send 1 of 2: answer to message ${identity}`)
-  await vi.advanceTimersByTimeAsync(3000)
+  await vi.advanceTimersByTimeAsync(8000)
   expect(peer.answer).toHaveBeenCalledWith(
     { messageId: 5, answers: [{ question: 'Where should it sit?', answer: 'Status line' }] },
     { keepalive: true },
@@ -449,6 +449,39 @@ it('isolates equal remote and local IDs and routes confirmed answers and dismiss
   flush()
   expect(Object.keys(uiState.get(CARDS_KEY) as object)).not.toContain(identity)
   expect((uiState.get(CARDS_KEY) as Record<string, unknown>)['message:5']).toEqual(localDraft)
+})
+
+it('warns for eight seconds on partial answers and card-wide undo restores picks and the PromptBox note without sending', async () => {
+  const partial = { ...message, id: 55 }
+  const card = renderSolid(() => (
+    <MessageQuestions message={partial} keys={false} withActions={false} />
+  ))
+  await vi.advanceTimersByTimeAsync(10)
+  await press('Option 2 · Status line · question 1 · message 55')
+  const note = card.querySelector<HTMLTextAreaElement>('[data-note-box] textarea')!
+  note.setRangeText('Keep this note')
+  note.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  flush()
+  await press('Send 1 of 2: answer to message 55')
+  expect(card.querySelector('[data-incomplete-send]')).not.toBeNull()
+  expect(card.textContent).toContain('1 unanswered')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(harness.actions).toEqual([])
+  await press('Take back your answer to message 55')
+  await vi.advanceTimersByTimeAsync(8000)
+  expect(harness.actions).toEqual([])
+  expect(card.querySelector('[data-incomplete-send]')).toBeNull()
+  expect(card.querySelector('[data-note-box] textarea')).toHaveProperty('value', 'Keep this note')
+  expect(
+    card
+      .querySelector('[aria-label="Option 2 · Status line · question 1 · message 55"]')
+      ?.hasAttribute('data-selected'),
+  ).toBe(true)
+  await press('Send 1 of 2: answer to message 55')
+  await vi.advanceTimersByTimeAsync(7800)
+  expect(harness.actions).toEqual([])
+  await vi.advanceTimersByTimeAsync(200)
+  expect(harness.actions).toMatchObject([{ name: 'answer', args: { note: 'Keep this note' } }])
 })
 
 it('holds Send while a note’s file uploads, then sends it to the asker as an attachment line', async () => {
