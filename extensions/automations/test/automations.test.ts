@@ -787,18 +787,18 @@ it.each([false, true])(
     await f.reopen()
     await until(async () => {
       const record = (await f.records())[0]
-      return once ? record?.enabled === false : (record?.nextAt ?? 0) > Date.now()
+      return once ? record !== undefined && !record.enabled : (record?.nextAt ?? 0) > Date.now()
     })
     const migrated = (await f.records())[0]
     expect(migrated.enabled).toBe(!once)
     expect(migrated.script?.state).toBe(once ? 'stopped' : 'running')
-    if (once) {
-      expect(migrated.nextAt).toBeUndefined()
-      expect(migrated.scheduler).toBeUndefined()
-      expect(migrated.script?.error).toBe(
-        'legacy check settled without replay after core upgrade; resume to continue',
-      )
-    }
+    expect(migrated.nextAt === undefined).toBe(once)
+    expect(migrated.scheduler === undefined).toBe(once)
+    expect(migrated.script?.error).toBe(
+      once
+        ? 'legacy check settled without replay after core upgrade; resume to continue'
+        : undefined,
+    )
     expect(migrated.script?.check).toBeUndefined()
     expect(migrated.script?.legacyCheck).toEqual(legacyCheck)
     expect(migrated.fires).toBe(0)
