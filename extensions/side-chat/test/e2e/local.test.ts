@@ -9,7 +9,8 @@ import { localTranscript } from '../../local.ts'
 afterEach(() => vi.unstubAllGlobals())
 
 it('converts a real WebM recording to mono 16 kHz PCM16 for local Parakeet only', async () => {
-  const input = join(await temp(), 'recording.webm')
+  const userHome = await temp()
+  const input = join(userHome, 'recording.webm')
   await exec('ffmpeg', [
     '-nostdin',
     '-v',
@@ -48,6 +49,7 @@ it('converts a real WebM recording to mono 16 kHz PCM16 for local Parakeet only'
       return { text: ' local recording transcript ' }
     })
   const host = {
+    userHome,
     extensions: () => [{ name: 'speak', enabled: true }],
     invoke,
   } as unknown as ExtensionHost
