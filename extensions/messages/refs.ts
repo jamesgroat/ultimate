@@ -31,6 +31,11 @@ export type Question = {
   placeholder?: string
 }
 
+/** Original chapter card source; legacy senders have no numeric conversation to open. */
+export type CarriedSource =
+  | { chapter: string; message: number; conversation: ConversationId }
+  | { chapter: string; legacy: { id: number; from: 'user' | 'remote' } }
+
 /** One message as the log stores it. */
 export type Message = {
   id: number
@@ -66,7 +71,7 @@ export type Message = {
   /** The questions a reply-expected message to the user asks, answered on its card. */
   questions?: Question[]
   /** The original typed card in an earlier chapter; replies go to the current sender. */
-  carried?: { chapter: string; message: number; conversation: ConversationId }
+  carried?: CarriedSource
   /** A user clarification, not an answer to the card. */
   clarifies?: true
   /** A user answer or dismissal that @ultimate settled for the user, not their own click. */
