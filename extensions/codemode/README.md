@@ -60,7 +60,6 @@ Here only grep's expected no-match status (1) becomes success; genuine errors re
 operations fail-fast with sequential `await` or `Promise.all`; do not collect failures and then continue work that
 requires those calls to succeed.
 
-
 ## Introspection
 
 Only inside codemode. The prompt lists the helpers; their full signatures are here.
