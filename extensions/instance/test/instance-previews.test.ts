@@ -64,7 +64,7 @@ it('previews the nearest owner worktree of a subagent, else the host checkout', 
   expect(await resolve(21)).toBeUndefined()
 })
 
-it('isolates preview cloud environment and host identity', () => {
+it('isolates inherited Ultimate environment and host identity', () => {
   const parent = {
     PATH: '/bin',
     ULTIMATE_SUPERVISED: '1',
@@ -82,6 +82,8 @@ it('isolates preview cloud environment and host identity', () => {
     ULTIMATE_CLOUD_TOKEN: 'parent-token',
     ULTIMATE_CLOUD_MACHINE: 'parent-machine',
     ULTIMATE_MACHINE: 'parent-machine',
+    ULTIMATE_MODEL: 'parent/model',
+    ULTIMATE_FUTURE_FLAG: '1',
   }
   const before = { ...parent }
   const child = previewEnv(parent, {
@@ -94,6 +96,8 @@ it('isolates preview cloud environment and host identity', () => {
   expect(child).not.toHaveProperty('ULTIMATE_CLOUD_TOKEN')
   expect(child).not.toHaveProperty('ULTIMATE_CLOUD_MACHINE')
   expect(child).not.toHaveProperty('ULTIMATE_MACHINE')
+  expect(child).not.toHaveProperty('ULTIMATE_MODEL')
+  expect(child).not.toHaveProperty('ULTIMATE_FUTURE_FLAG')
   expect(child).toEqual({
     PATH: '/bin',
     ULTIMATE_HOME: '/preview/state',
