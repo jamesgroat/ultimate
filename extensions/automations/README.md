@@ -2,7 +2,7 @@ Durable schedules, domain events, context thresholds and supervised scripts, wit
 
 ## Triggers
 
-Exactly one per automation:
+Exactly one per automation, except `schedule` plus `ask` makes a bounded script check:
 
 - **Schedule.** `cron "0 9 * * 1-5" Europe/Vienna`: five fields (minute, hour, day of month, month, weekday) with
   numbers, lists, ranges and steps; Sunday is 0 or 7; the timezone defaults to the machine's. `at
@@ -28,6 +28,10 @@ Exactly one per automation:
   `failed`, subscribers get `automations.escalated`, and @ultimate a message. Pausing stops the watcher's turn and
   its queued inputs, deleting also concludes it, and briefs or failures still on their way to a stopped automation's
   watcher are dropped. A watcher cannot resume an automation its owner stopped.
+
+### Bounded checks
+
+`schedule` plus `ask` runs the executable once per tick, using the existing durable scheduler. `timeout` is an integer from 1 to 3600 seconds (default 300). Stdout `FIRE [text]` performs the actions; stderr never fires. Exit 0 without FIRE is quiet and wakes nobody. A nonzero exit or timeout follows the supervised script's watcher repair path. Each tick retains a durable check task until its process completes; interrupted checks resume on open, including spent one-shot schedules. Aborting a check retires its process and ownership. Overlapping ticks do not launch a second process. The watcher writes a single check, not a sleeping loop. `once` still defaults to true; recurring checks use `once:false`.
 
 ## Actions
 
@@ -63,7 +67,7 @@ without the direct `automation` tool, except the prompt runs themselves, which e
 fire in UTC and from now (`next: 2026-11-20T13:00:00Z, in 18h`), so a wrong day shows at once.
 
 - `create {name, schedule?|ask?|event?|condition?, once?, secrets?, prompt?, agent?, model?, thinking?, subscribers?,
-  scope?, slug?, to?, key?}`. `key` makes it idempotent: a key an automation already has returns that automation.
+  scope?, slug?, to?, timeout?, key?}`. `key` makes it idempotent: a key an automation already has returns that automation.
   New ids are `A<n>`; project scripts use slugs.
 - `update {id, …}` may switch between schedule, event and condition; a script stays a script. Changing a script's `ask`
   or `once` resets it: it stops the process and the watcher's turn, clears its failures and `$AUTOMATION_STATE`,
@@ -94,12 +98,20 @@ Commit shared scripts as:
   automation.json     {"name":"…","ask":"…","once":false,"secrets":["GH_TOKEN"]}
 ```
 
+Manifests also accept `schedule`, `timeout`, `agent`, and either `prompt` or `promptFile` (relative to the manifest folder). `subscribers` may replace `to` with standing-agent names; `[]` is useful with a prompt handler. Handler defaults, including prompt-file contents, are applied during discovery; unchanged manifests do not overwrite runtime settings.
+
 `ask` is required; `name` defaults to its first 80 characters, `once` to true, `to` (the standing agent woken on every
 machine) to `@ultimate`. Slugs match `^[a-z][a-z0-9-]*$`, at most 63 characters. Runtime state stays machine-local.
 Discovery runs only in a project chosen as local: a new manifest becomes a stopped record with an idle watcher, never
 starting itself; changed manifests update it; a removed folder or revoked trust forgets it. `delete` forgets the record,
 not the folder. `run` executes from the host checkout; a watcher's repairs edit the committed file, and a branch's
 edits apply after landing.
+
+### Chapter transfer
+
+Dream exports enabled and paused scripts through `AutomationsApi.exportScripts` and adopts each through `adoptScript`. Executable permissions and machine-local state are copied to the new chapter's isolated runtime folder; project executables still run from the trusted checkout. Settings, keys, secret names (never values), standing subscribers and handler defaults survive. Local numeric subscribers are translated only when they name a standing agent; other chapter-local references require recreation.
+
+Adoption reserves a stopped record with its own transfer key before copying, publishes state before the executable, then activates enabled scripts without briefing a watcher. Replays find that record and the published executable instead of allocating or copying again. Dream records an applied or failed receipt per source item; failures retain source files and become recreation to-dos. Failed or incomplete script setup is explicitly untransferable, not silently omitted.
 
 ## Service and browser API
 
