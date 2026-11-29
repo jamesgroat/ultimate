@@ -141,6 +141,26 @@ it('keeps a branch request open until explicit reply and never routes a user fin
   expect(
     (await branch.context(context)).entries.filter((entry) => entry.kind === 'pi.assistant'),
   ).toHaveLength(before)
+  await (
+    await standing.submit(
+      {
+        type: 'input',
+        content: `TELL return await tools.message({ to: '#${branch.id}', text: 'One-way guidance', reply: false })`,
+      },
+      context,
+    )
+  ).wait(context)
+  await a.server.harness.waitForIdle(context)
+  const afterGuidance = (await branch.context(context)).entries.filter(
+    (entry) => entry.kind === 'pi.assistant',
+  ).length
+  await (
+    await standing.submit({ type: 'input', content: 'Another unrelated user question' }, context)
+  ).wait(context)
+  await a.server.harness.waitForIdle(context)
+  expect(
+    (await branch.context(context)).entries.filter((entry) => entry.kind === 'pi.assistant'),
+  ).toHaveLength(afterGuidance)
 })
 
 it('keeps a runtime request open through final prose and one-way progress until explicit reply', async () => {
