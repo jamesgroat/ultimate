@@ -21,7 +21,14 @@ const HOUR = 60 * 60_000
 
 type Stats = Pick<
   RunningProject,
-  'busy' | 'waiting' | 'idle' | 'failed' | 'failingProviders' | 'behind' | 'brokenExtensions'
+  | 'unavailable'
+  | 'busy'
+  | 'waiting'
+  | 'idle'
+  | 'failed'
+  | 'failingProviders'
+  | 'behind'
+  | 'brokenExtensions'
 >
 
 const count = (value: unknown) =>
@@ -39,7 +46,7 @@ function statsOf(answer: unknown): Stats {
   }
   const busy = count(status.busy)
   const waiting = count(status.waiting)
-  if (busy === undefined) return {}
+  if (busy === undefined || waiting === undefined) return { unavailable: true }
   const idle = count(status.idle)
   const behind = count(status.head?.behind)
   const failingProviders = Array.isArray(status.providers)
@@ -238,6 +245,7 @@ function passedStats(project: Partial<RunningProject>): Stats {
     Array.isArray(failingProviders) &&
     failingProviders.every((provider) => typeof provider === 'string')
   return {
+    ...(project.unavailable === true && { unavailable: true }),
     ...(count(busy) !== undefined && { busy }),
     ...(count(waiting) !== undefined && { waiting }),
     ...(count(idle) !== undefined && { idle }),
