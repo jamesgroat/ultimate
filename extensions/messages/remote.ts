@@ -14,7 +14,13 @@ import { Messages, MessageSent } from './api.ts'
 import type { Message } from './api.ts'
 import { append } from './log.ts'
 import { isOpen } from '../../lib/message-state.shared.ts'
-import { branchesReadThisRun, remoteLabel, senderName, serve } from './addresses.ts'
+import {
+  branchesReadThisRun,
+  remoteLabel,
+  requireRequestTool,
+  senderName,
+  serve,
+} from './addresses.ts'
 import { dropped } from './outcomes.ts'
 import { delivery } from './delivery.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
@@ -211,6 +217,8 @@ export async function remoteAction(args: JsonValue, { host }: ActionContext) {
       ? await noRouteBackTo(host, sender)
       : undefined
   const to = await host.need(SubagentsApi).standing('ultimate', BACKGROUND_CONTEXT)
+  if (reply && !Object.hasOwn(receipts?.received ?? {}, key))
+    await requireRequestTool(host, to, BACKGROUND_CONTEXT)
   const toLabel = await senderName(host, to, BACKGROUND_CONTEXT)
   return host.harness().commit(async (tx) => {
     const { received } = await tx.doc(UnprunedRemoteReceipts, ROOT_CONVERSATION_ID)

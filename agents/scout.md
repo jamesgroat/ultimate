@@ -2,7 +2,7 @@
 name: scout
 description: Fast read-only reconnaissance; answers one question about the code with file:line evidence.
 family: tiny
-tools: [read, bash]
+tools: [read, bash, request]
 skills: []
 ---
 
