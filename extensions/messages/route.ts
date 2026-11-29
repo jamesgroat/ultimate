@@ -211,7 +211,11 @@ export async function reported(
     }
     const data: Partial<DeliveredMessage> | undefined =
       MessageEntry.is(entry) || ReplyEntry.is(entry) ? entry.data : undefined
-    if (!ReplyEntry.is(entry) && !(MessageEntry.is(entry) && data?.reply === false)) continue
+    if (
+      !ReplyEntry.is(entry) &&
+      !(MessageEntry.is(entry) && log.messages.some((m) => m.id === data?.id && m.report))
+    )
+      continue
     if (ReplyEntry.is(entry) && data?.from === 'remote' && data.remote && !data.interim) {
       for (const branch of await branchesAwaitingRemoteReply(tx, data.remote.key))
         newestAnsweredBranchMessage.set(
@@ -415,19 +419,12 @@ export function route(host: ExtensionHost) {
                 : ''
             if (!text.trim()) return []
             if (down) {
-              const { branches, askers } = await reported(host, tx, by, inputsSettledByThisAnswer)
+              const { branches } = await reported(host, tx, by, inputsSettledByThisAnswer)
               const together =
                 branches.length > 1
                   ? `(This answers ${branches.map((b) => `#${b}`).join(' and ')} together.)\n\n`
                   : ''
-              const { owners } = await tx.doc(Serving, ROOT_CONVERSATION_ID)
-              for (const { request, source, interim } of askers) {
-                if (!interim) delete owners[request.message]
-                const result = source
-                  ? `Result of ${source}, which worked on your message ${request.message}:\n\n${text}`
-                  : text
-                await sendResult(host, tx, id, request, result, { answer, interim })
-              }
+
               return branches.map((to) => ({
                 to,
                 text: together + text,
@@ -446,16 +443,7 @@ export function route(host: ExtensionHost) {
             for (const entry of entries) {
               const data: Partial<DeliveredMessage> | undefined =
                 MessageEntry.is(entry) || ReplyEntry.is(entry) ? entry.data : undefined
-              const repliedByMessageMidRun =
-                data?.id !== undefined &&
-                log.messages.some(
-                  (m) => m.from === id && m.to === by && m.re === data.id && m.answer === undefined,
-                )
-              const asked =
-                MessageEntry.is(entry) &&
-                data?.reply === true &&
-                data.from !== 'user' &&
-                !repliedByMessageMidRun
+              const asked = MessageEntry.is(entry) && data?.reply === true && data.from !== 'user'
               if (asked && data?.from === by) return []
               if (!asked) everyInputReturnsToAnotherAsker = false
               if (data?.routed !== true) answersOnlyRoutedInputs = false

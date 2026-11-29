@@ -344,6 +344,18 @@ async function fixture(
       return fauxAssistantMessage([fauxToolCall('branch', JSON.parse(command.slice(7)))], {
         stopReason: 'toolUse',
       })
+    if (last.role === 'user' && command.startsWith('SELECT '))
+      return fauxAssistantMessage(
+        [
+          fauxToolCall('request', { id: Number(command.slice(7)), action: 'work' }),
+          fauxToolCall('hold', {}),
+        ],
+        { stopReason: 'toolUse' },
+      )
+    if (last.role === 'user' && command.startsWith('REQUEST '))
+      return fauxAssistantMessage([fauxToolCall('request', JSON.parse(command.slice(8)))], {
+        stopReason: 'toolUse',
+      })
     if (last.role === 'user' && command.startsWith('SEND '))
       return fauxAssistantMessage([fauxToolCall('message', JSON.parse(command.slice(5)))], {
         stopReason: 'toolUse',
@@ -354,7 +366,11 @@ async function fixture(
     if (last.role === 'user' && text.startsWith('Message from') && text.includes('REPLYTHENWORK'))
       return fauxAssistantMessage(
         [
-          fauxToolCall('message', { to: '#1', text: 'Built; landing follows' }),
+          fauxToolCall('request', {
+            id: Number(/Agent request (\d+)/.exec(text)![1]),
+            action: 'reply',
+            text: 'Built; landing follows',
+          }),
           fauxToolCall('hold', {}),
         ],
         { stopReason: 'toolUse' },
@@ -391,6 +407,17 @@ async function fixture(
       return fauxAssistantMessage([])
     if (last.role === 'user' && text.startsWith('Message from') && text.includes('\nASK'))
       return fauxAssistantMessage([fauxText('Scope changed. Proceed?\n1. Yes\n2. No')])
+    if (last.role === 'user' && text.includes('Agent request ') && !text.includes('FINALONLY'))
+      return fauxAssistantMessage(
+        [
+          fauxToolCall('request', {
+            id: Number(/Agent request (\d+)/.exec(text)![1]),
+            action: 'reply',
+            text: `Answer: ${text}`,
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      )
     return fauxAssistantMessage([fauxText(last.role === 'toolResult' ? 'Done' : `Answer: ${text}`)])
   }
   prepared.faux!.setResponses([route])
@@ -464,6 +491,75 @@ async function replies(f: Awaited<ReturnType<typeof fixture>>) {
   const entries = view.entries.filter((e) => e.kind === 'board.reply')
   return entries
 }
+it('keeps final prose and one-way notes separate from explicit request completion', async () => {
+  const f = await fixture()
+  await f.send(`#${f.recipient.id}`, 'FINALONLY')
+  await f.recipient.waitForIdle(context)
+  expect((await f.log())!.messages[0].state).toBe('delivered')
+  expect(await replies(f)).toHaveLength(0)
+  expect(
+    f.observed.filter((text) => text.includes('This is the only corrective nudge this run.')),
+  ).toHaveLength(1)
+  await sendMessage(
+    f.host,
+    f.recipient.id,
+    { to: '#1', text: 'Progress only', reply: false },
+    context,
+  )
+  await f.recipient.waitForIdle(context)
+  expect((await f.log())!.messages[0].state).toBe('delivered')
+  await (
+    await f.recipient.submit(
+      { type: 'input', content: 'REQUEST {"id":1,"action":"reply","text":"Explicit result"}' },
+      context,
+    )
+  ).wait(context)
+  await until(async () => (await replies(f)).length === 1)
+  expect((await f.log())!.messages[0].state).toBe('answered')
+  expect((await replies(f))[0].data).toMatchObject({ re: 1, text: 'Explicit result' })
+})
+
+it('replies to exactly one request and rejects a later duplicate completion', async () => {
+  const f = await fixture()
+  await f.send(`#${f.recipient.id}`, 'FINALONLY first')
+  await f.send(`#${f.recipient.id}`, 'FINALONLY second')
+  await f.recipient.waitForIdle(context)
+  const complete = () =>
+    f.recipient.submit(
+      { type: 'input', content: 'REQUEST {"id":1,"action":"reply","text":"Only first"}' },
+      context,
+    )
+  await (await complete()).wait(context)
+  await until(async () => (await replies(f)).length === 1)
+  await (await complete()).wait(context)
+  expect((await f.log())!.messages.filter((m) => m.reply).map((m) => m.state)).toEqual([
+    'answered',
+    'delivered',
+  ])
+  expect(f.observed.join('\n')).toContain('not an outstanding agent request')
+  expect(await replies(f)).toHaveLength(1)
+})
+
+it('does not send a user final answer down after reading a branch one-way update', async () => {
+  const f = await fixture()
+  const b = await branched(f)
+  const before = (await f.log())!.messages.filter((m) => m.from === 1 && m.to === b.id).length
+  await sendMessage(
+    f.host,
+    b.id as ConversationId,
+    { to: '#1', text: 'One-way progress', reply: false },
+    context,
+  )
+  await f.opened.harness.waitForIdle(context)
+  await (
+    await f.opened.root.submit({ type: 'input', content: 'User asks something unrelated' }, context)
+  ).wait(context)
+  await f.opened.harness.waitForIdle(context)
+  expect((await f.log())!.messages.filter((m) => m.from === 1 && m.to === b.id)).toHaveLength(
+    before,
+  )
+})
+
 it('wakes an idle recipient and returns one typed reply; one-way messages return nothing', async () => {
   const f = await fixture()
   await f.send(`#${f.recipient.id}`)
@@ -606,15 +702,7 @@ it('still wakes a parent for a worker question and returns its typed reply', asy
     re: 1,
   })
 })
-/** The recipient's tool results, as text. */
-async function toolResults(f: Awaited<ReturnType<typeof fixture>>) {
-  const view = await f.recipient.context(context)
-  const results = view.entries
-    .filter((e) => e.kind === 'pi.tool-result')
-    .map((e) => JSON.stringify(e.model))
-  return results
-}
-it('turns a message to a sender it owes an answer into that answer, once, with images', async () => {
+it('refuses implicit agent answers with images and accepts a separate one-way attachment note', async () => {
   const f = await fixture()
   const command = 'SEND ' + JSON.stringify({ to: '#1', text: 'Ready', images: 'latest' })
   await submitWithImages(
@@ -622,29 +710,31 @@ it('turns a message to a sender it owes an answer into that answer, once, with i
     'SEND ' + JSON.stringify({ to: '@scout', text: command, images: 'latest' }),
     2,
   )
-  await until(async () => (await replies(f)).length === 1)
   await f.recipient.waitForIdle(context)
-  await f.opened.root.waitForIdle(context)
-  const [asked, answer] = (await f.log())!.messages
-  expect((await f.log())!.messages).toHaveLength(2)
-  expect(asked).toMatchObject({ from: 1, to: f.recipient.id, state: 'answered' })
-  expect(answer).toMatchObject({
-    from: f.recipient.id,
-    to: 1,
-    text: 'Ready',
-    re: asked.id,
-    reply: false,
-    state: 'delivered',
-    images: { count: 2 },
-  })
-  const [reply] = await replies(f)
-  expect(reply.data).toMatchObject({ id: answer.id, re: asked.id, text: 'Ready', images: 2 })
-  expect(imagesIn(reply)).toEqual([png(0), png(1)])
-  // The tool result ends the run: no final answer restates it, and delivery sends nothing more.
-  expect((await toolResults(f)).at(-1)).toContain(`Sent as your answer to message ${asked.id}.`)
-  const view = await f.recipient.context(context)
-  expect(view.entries.at(-1)?.kind).toBe('pi.tool-result')
-  expect(f.observed.filter((t) => t.startsWith('Reply from'))).toHaveLength(1)
+  expect(f.observed.join('\n')).toContain("action: 'reply'")
+  expect((await f.log())!.messages).toHaveLength(1)
+  expect((await f.log())!.messages[0].state).toBe('delivered')
+  await (
+    await f.recipient.submit(
+      {
+        type: 'input',
+        content:
+          'SEND ' +
+          JSON.stringify({
+            to: '#1',
+            text: 'Attachments',
+            images: (await placed(f, f.recipient.id, 1))!.id,
+            reply: false,
+          }),
+      },
+      context,
+    )
+  ).wait(context)
+  await f.opened.harness.waitForIdle(context)
+  const note = (await f.log())!.messages.at(-1)!
+  expect(note).toMatchObject({ from: f.recipient.id, to: 1, reply: false, images: { count: 2 } })
+  expect(imagesIn(await placed(f, 1, note.id))).toEqual([png(0), png(1)])
+  expect(await replies(f)).toHaveLength(0)
 })
 it("turns @ultimate's message to the user it owes an answer into that answer and ends the run", async () => {
   const f = await fixture()
@@ -1195,7 +1285,7 @@ it('delivers one answer to several messages once, and closes each', async () => 
   expect(log.filter((m) => m.from === f.recipient.id)).toHaveLength(1)
   expect(await replies(f)).toHaveLength(1)
 })
-it('replies once to two requests from the same local asker delegated in one run', async () => {
+it('requires selection among multiple requests and work selects only one without completing it', async () => {
   const f = await fixture()
   const send = (text: string) =>
     sendMessage(f.host, f.recipient.id, { to: '#1', text, steer: true }, context)
@@ -1211,9 +1301,14 @@ it('replies once to two requests from the same local asker delegated in one run'
   f.holdAgain()
   firstHold.release()
   await until(f.holding)
-  await f.opened.harness.commit((tx) => f.service().owed(tx, ROOT_CONVERSATION_ID, 'A1'), context)
-  const owners = (await f.opened.harness.snapshot(Serving, ROOT_CONVERSATION_ID, context))!.owners
-  expect(Object.keys(owners).map(Number)).toEqual([first, second])
+  await expect(
+    f.opened.harness.commit((tx) => f.service().owed(tx, ROOT_CONVERSATION_ID, 'A1'), context),
+  ).rejects.toThrow('Several requests are eligible')
+  expect(
+    (await f.log())!.messages
+      .filter((m) => m.id === first || m.id === second)
+      .every((m) => m.state === 'delivered'),
+  ).toBe(true)
   f.hold.release()
   await until(async () =>
     (await f.opened.harness.inspect(context)).tasks.every(
@@ -1222,11 +1317,15 @@ it('replies once to two requests from the same local asker delegated in one run'
   )
   expect(
     (await f.log())!.messages.filter((m) => m.id === first || m.id === second).map((m) => m.state),
-  ).toEqual(['answered', 'answered'])
-  const received = (await f.recipient.context(context)).entries.filter(
-    (entry) => entry.kind === 'board.reply',
-  )
-  expect(received).toHaveLength(1)
+  ).toEqual(['delivered', 'delivered'])
+  f.holdAgain()
+  const selecting = f.opened.root.submit({ type: 'input', content: `SELECT ${second}` }, context)
+  await until(f.holding)
+  await f.opened.harness.commit((tx) => f.service().owed(tx, ROOT_CONVERSATION_ID, 'A2'), context)
+  const owners = (await f.opened.harness.snapshot(Serving, ROOT_CONVERSATION_ID, context))!.owners
+  expect(Object.keys(owners).map(Number)).toEqual([second])
+  f.hold.release()
+  await (await selecting).wait(context)
 })
 
 async function codemodeFixture() {
