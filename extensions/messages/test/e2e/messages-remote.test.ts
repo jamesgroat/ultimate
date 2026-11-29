@@ -53,6 +53,18 @@ async function ultimate(userHome: string, ultimateRoot: string, name: string) {
       return fauxAssistantMessage([fauxToolCall('codemode', { code: text.slice(5) })], {
         stopReason: 'toolUse',
       })
+    const request = /Agent request (\d+)/.exec(text)
+    if (last.role === 'user' && request && !text.includes('FINALONLY'))
+      return fauxAssistantMessage(
+        [
+          fauxToolCall('request', {
+            id: Number(request[1]),
+            action: 'reply',
+            text: `Answer from ${name}`,
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      )
     return fauxAssistantMessage(last.role === 'toolResult' ? 'Told.' : `Answer from ${name}`)
   }
   server.host.faux!.setResponses([route])
@@ -65,6 +77,56 @@ async function ultimate(userHome: string, ultimateRoot: string, name: string) {
     (await server.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))?.messages ?? []
   return { server, agent, seen, log }
 }
+
+it('keeps a runtime request open through final prose and one-way progress until explicit reply', async () => {
+  const userHome = await temp('ultimate-request-')
+  homes.push(userHome)
+  const ultimateRoot = await sourceCopy(userHome)
+  const a = await ultimate(userHome, ultimateRoot, 'asker')
+  const b = await ultimate(userHome, ultimateRoot, 'worker')
+  const asker = (await a.server.harness.conversation(a.agent, context))!
+  const worker = (await b.server.harness.conversation(b.agent, context))!
+  await (
+    await asker.submit(
+      {
+        type: 'input',
+        content: `TELL return await tools.tell({ project: 'worker', text: 'FINALONLY' })`,
+      },
+      context,
+    )
+  ).wait(context)
+  await until(async () =>
+    (await b.log()).some((m) => m.from === 'remote' && m.state === 'delivered'),
+  )
+  await b.server.harness.waitForIdle(context)
+  const request = (await b.log()).find((m) => m.from === 'remote')!
+  expect(request.state).toBe('delivered')
+  expect((await a.log()).some((m) => m.re !== undefined)).toBe(false)
+  await (
+    await worker.submit(
+      {
+        type: 'input',
+        content: `TELL return await tools.tell({ project: 'asker', text: 'Progress only', reply: false })`,
+      },
+      context,
+    )
+  ).wait(context)
+  await a.server.harness.waitForIdle(context)
+  expect((await b.log()).find((m) => m.id === request.id)!.state).toBe('delivered')
+  await (
+    await worker.submit(
+      {
+        type: 'input',
+        content: `TELL return await tools.request({ id: ${request.id}, action: 'reply', text: 'Explicit result' })`,
+      },
+      context,
+    )
+  ).wait(context)
+  await until(async () =>
+    (await a.log()).some((m) => m.re !== undefined && m.text === 'Explicit result'),
+  )
+  expect((await b.log()).find((m) => m.id === request.id)!.state).toBe('answered')
+})
 
 it('tells another running Ultimate, whose @ultimate answers back as a reply', async () => {
   const userHome = await temp('ultimate-remote-')

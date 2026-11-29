@@ -11,6 +11,7 @@ tools:
     debug,
     message,
     ask,
+    request,
     note,
     notify,
     automation,

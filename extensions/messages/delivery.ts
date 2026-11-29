@@ -109,7 +109,7 @@ export function delivery(host: ExtensionHost) {
           m.from === 'user' && m.re !== undefined ? `Answer to message ${m.re}:\n` : ''
         const body = task.input.note
           ? `Note from ${task.input.fromLabel} (one-way update, no answer goes back):\n${m.text}${serves}`
-          : `Message from ${task.input.fromLabel}${m.from === 'remote' ? " (another project's Ultimate, not the user)" : ''}:\n${answeredQuestionLabel}${m.text}${m.reply ? `\nAnswer here; your answer is sent to ${task.input.fromLabel} automatically. Do not use message to reply.` : `\nOne-way message: ${task.input.fromLabel} expects no answer, and your answer here is not sent to it. If it needs to hear from you, message it.`}${serves}`
+          : `Message from ${task.input.fromLabel}${m.from === 'remote' ? " (another project's Ultimate, not the user)" : ''}:\n${answeredQuestionLabel}${m.text}${m.reply ? (m.from === 'user' ? `\nAnswer the user here.` : `\nAgent request ${m.id}: use request { id: ${m.id}, action: 'reply', text } to answer; action: 'work' records continuing work. Final prose and one-way notes do not answer it.`) : `\nOne-way message: ${task.input.fromLabel} expects no answer, and your answer here is not sent to it. If it needs to hear from you, message it.`}${serves}`
         const content = replayStableImages.length
           ? [{ type: 'text' as const, text: body }, ...replayStableImages]
           : body
@@ -242,6 +242,12 @@ export function delivery(host: ExtensionHost) {
           const early = pending[m.id]
           const routedThisAnswer = answer !== undefined && early?.settledBy === answer
           if (early) delete pending[m.id]
+          if (original?.state === 'answered' && answer !== undefined) {
+            original.answer = answer
+            for (const reply of messages)
+              if (reply.re === m.id && reply.from === m.to && reply.to === m.from)
+                reply.answer ??= answer
+          }
           if (original?.state === 'answered' || routedThisAnswer) {
             if (original && routedThisAnswer) {
               original.state = 'answered'
@@ -261,6 +267,7 @@ export function delivery(host: ExtensionHost) {
             }
             return terminal
           }
+          if (m.from !== 'user' && settled.status === 'done') return terminal
           const model =
             answer === undefined ? undefined : (await tx.entry(AssistantEntry, answer))?.model?.[0]
           const text =
@@ -425,29 +432,35 @@ export function delivery(host: ExtensionHost) {
             ? [{ type: 'text' as const, text: body }, ...replayStableImages]
             : body
           const deduplicatedReplyRequestId = `board-reply:${m.id}`
-          const draft: SubmissionDraft = m.interim
+          const draft: SubmissionDraft = task.input.note
             ? {
                 type: 'write',
                 requestId: deduplicatedReplyRequestId,
-                entry: {
-                  ...entry,
-                  data: { ...entry.data, interim: true, delivery: 'note' },
-                  model: [
-                    {
-                      role: 'user',
-                      content: `Interim answer from ${task.input.toLabel} to your message ${m.re} (a note: work for it goes on there, and its result will arrive as the reply):\n${m.text}`,
-                      timestamp: Date.now(),
-                    },
-                  ],
-                },
+                entry: { ...entry, model: [{ role: 'user', content, timestamp: Date.now() }] },
               }
-            : {
-                type: 'input',
-                requestId: deduplicatedReplyRequestId,
-                whenBusy: 'steer',
-                entry,
-                content,
-              }
+            : m.interim
+              ? {
+                  type: 'write',
+                  requestId: deduplicatedReplyRequestId,
+                  entry: {
+                    ...entry,
+                    data: { ...entry.data, interim: true, delivery: 'note' },
+                    model: [
+                      {
+                        role: 'user',
+                        content: `Interim answer from ${task.input.toLabel} to your message ${m.re} (a note: work for it goes on there, and its result will arrive as the reply):\n${m.text}`,
+                        timestamp: Date.now(),
+                      },
+                    ],
+                  },
+                }
+              : {
+                  type: 'input',
+                  requestId: deduplicatedReplyRequestId,
+                  whenBusy: 'steer',
+                  entry,
+                  content,
+                }
           await runtime.commit(async (tx) => {
             if (sender) {
               if (draft.type === 'input' && typeof m.from === 'number')
@@ -616,6 +629,13 @@ export function settle(host: ExtensionHost) {
             await runtime.waitForTask(route, ctx)
         }
         await runtime.commit(async (tx) => {
+          if (outcome?.status === 'done') {
+            for (const record of Object.values(
+              (await tx.doc(Serving, ROOT_CONVERSATION_ID)).owners,
+            ))
+              record.pending = record.pending.filter((id) => id !== submission)
+            return terminal
+          }
           await retireOutput(
             host,
             tx,
@@ -638,7 +658,12 @@ export async function sendResult(
   from: ConversationId,
   request: Serves,
   text: string,
-  { answer, interim, failed }: { answer?: EntryId; interim?: boolean; failed?: boolean },
+  {
+    answer,
+    interim,
+    failed,
+    reply,
+  }: { answer?: EntryId; interim?: boolean; failed?: boolean; reply?: boolean },
 ) {
   const { messages } = await tx.doc(Messages, ROOT_CONVERSATION_ID)
   if (answer !== undefined && !interim && !failed) {
@@ -661,7 +686,7 @@ export async function sendResult(
   })
   const original = messages.find((m) => m.id === request.message)
   if (!interim && original && isOpen(original)) original.ownerSettled = true
-  if (!remote)
+  if (!remote && !reply)
     await host.emit(tx, MessageSent, {
       message: message.id,
       from,
@@ -672,15 +697,19 @@ export async function sendResult(
   const askerConcluded =
     typeof request.from === 'number' &&
     (await host.need(ConversationsApi).concludedIn(tx)).has(request.from)
+  const standing = Object.entries(await tx.doc(Standing, ROOT_CONVERSATION_ID)).find(
+    ([, id]) => id === from,
+  )?.[0]
+  const fromLabel = `#${from}${standing ? ` (@${standing})` : ''}`
   await tx.createTask(
     delivery(host),
     {
       message: remote ? (original ?? message) : message,
       steer: true,
       note: askerConcluded,
-      fromLabel: `#${from} (@ultimate)`,
-      toLabel: remote ? remoteLabel(remote) : `#${request.from}`,
-      ...(remote ? { reply: { message, failed: failed ?? false } } : {}),
+      fromLabel,
+      toLabel: remote ? remoteLabel(remote) : reply ? fromLabel : `#${request.from}`,
+      ...(remote || reply ? { reply: { message, failed: failed ?? false } } : {}),
     },
     { conversationId: ROOT_CONVERSATION_ID, ownership: { kind: 'conversation' }, background: true },
   )
