@@ -83,13 +83,12 @@ made active again (`lib/chapters.ts`).
 `writeSeed(chapterDir, seed)` to `seed.json`. It carries the prepared learned lines and handover (`continues`), every
 root's memories (slug collisions keep the newest `updated`; a lost `about-*` memory fails the seed), open to-dos and
 questions (each with the conversation that asked it), the open conversations (`open`: listed, not concluded and not
-owned, and not a root, a standing agent or a watcher or automation run), and enabled automations and scripts, with
+owned, and not a root, a standing agent or a watcher or automation run), and enabled automations plus enabled and paused scripts, with
 counts. `prepare` reads the same open conversations and questions and answers with `unmentioned`, those whose `#id`
 its handoff does not name; the `dream.prepared` card's model text names them too. The built-in dream automations are not among them: the
 seed says only whether each was enabled, and the new chapter makes its own. Conversation docs are read through the
 host's exported tokens; both trigger kinds are read through the single automations list action. Enabled schedule
-records keep name, optional prompt, schedule and run profile, but no subscribers: conversation ids do not survive a
-chapter. Schedules without a prompt become recreation to-dos. To-dos are read and added through the optional
+records keep name, key, optional prompt, trigger and run profile, plus standing-agent subscribers. Numeric conversation subscribers do not survive a chapter. Triggers with neither a prompt nor portable subscribers become recreation to-dos. To-dos are read and added through the optional
 `TodosApi`: without it the seed still applies and wakes @ultimate, but no to-dos are read or added.
 
 On open, dream applies a chapter's seed in one commit with `dream.seed.applied` on conversation 1: memories keep
@@ -102,9 +101,7 @@ questions, and tells @ultimate to continue that work. Reopening does not reapply
 
 Automations are recreated through their create action after the commit, with per-name receipts in `dream.seed`.
 A seed carries at most one enabled automation per name: building rejects duplicates. The destination starts empty;
-before each create, dream checks existing names, so a create committed just before a crash is not repeated when its
-receipt is missing. Project scripts are rediscovered, stopped, from trusted `.ultimate/automations` manifests by
-automations' own open hook; each enabled user script becomes an @ultimate-owned "Recreate script" to-do.
+each create uses its original key or a chapter seed key, so a create committed just before a crash is not repeated when its receipt is missing. Project scripts are rediscovered from trusted `.ultimate/automations` manifests by automations' own open hook. Script transfers then copy executables and machine-local state, preserve enabled/paused settings, keys, secret declarations and handler defaults, and activate enabled scripts without a model setup turn. Each transfer has a per-item applied or failed receipt in `dream.seed`; a crash after copying or activation is replayed through the automation's separate transfer key. Failures become Ultimate-owned recreation to-dos with the retained source path. Only untransferable scripts use the recreation path; typed carried-card provenance is unchanged.
 
 ### Fall asleep and switch
 

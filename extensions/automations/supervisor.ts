@@ -1,5 +1,6 @@
 import type {
   ConversationId,
+  TaskId,
   Agent,
   Cursor,
   InputSubmissionDraft,
@@ -10,7 +11,13 @@ import type { Dirent } from 'node:fs'
 import { access, appendFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { defineTask, InboxDoc, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
+import {
+  defineTask,
+  defineSignal,
+  InboxDoc,
+  ROOT_CONVERSATION_ID,
+} from '@earendil-works/pi-durable'
+import { lit } from '@earendil-works/pi-schema'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { agentDefinitions } from '../../lib/agents.ts'
 import { chapterScriptsRoot } from '../../lib/chapters.ts'
@@ -30,10 +37,12 @@ import { ConversationsApi } from '../conversations/api.ts'
 import { MessagesApi } from '../messages/api.ts'
 import { WorkspacesApi } from '../workspaces/api.ts'
 import { Done, Escalated, Exited, Started } from './refs.ts'
-import { describeSchedule } from './schedule.ts'
+import { describeSchedule, parseSchedule } from './schedule.ts'
+import { deadline } from '../../lib/timers.shared.ts'
 import type { Automations as Ledger } from './server.ts'
 import {
   doneText,
+  checkTimeout,
   FAILURE_LIMIT,
   fireText,
   isId,
@@ -70,6 +79,11 @@ function validId(value: unknown): string {
   if (!isId(id)) throw new Error('id must be A<n> or a project automation slug')
   return id
 }
+const CheckFinished = defineSignal({
+  name: 'automations.check-finished',
+  version: 1,
+  schema: lit(true),
+})
 const MANIFEST = 'automation.json'
 const FAILURE_RESET_AFTER_RUNNING_MS = 3600_000
 const MAX_UNTERMINATED_OUTPUT_BYTES = 256 * 1024
@@ -80,7 +94,40 @@ const exists = (path: string) =>
   )
 function manifest(value: unknown): Manifest | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const { name, ask, once, secrets, to } = value as Record<string, unknown>
+  const {
+    name,
+    ask,
+    once,
+    secrets,
+    to,
+    schedule,
+    timeout,
+    agent,
+    prompt,
+    promptFile,
+    subscribers,
+  } = value as Record<string, unknown>
+  if (timeout !== undefined && (!checkTimeout(timeout) || schedule === undefined)) return undefined
+  if (to !== undefined && subscribers !== undefined) return undefined
+  if (prompt !== undefined && promptFile !== undefined) return undefined
+  if (Array.isArray(subscribers) && !subscribers.length && !prompt && !promptFile) return undefined
+  if (typeof schedule === 'string' && /^in\s/.test(schedule.trim())) return undefined
+  for (const field of [agent, prompt, promptFile])
+    if (field !== undefined && (typeof field !== 'string' || !field.trim())) return undefined
+  if (
+    subscribers !== undefined &&
+    (!Array.isArray(subscribers) ||
+      subscribers.some((s) => typeof s !== 'string' || !STANDING.test(s)))
+  )
+    return undefined
+  let parsedSchedule: Manifest['schedule']
+  if (schedule !== undefined) {
+    try {
+      parsedSchedule = parseSchedule(schedule as string)
+    } catch {
+      return undefined
+    }
+  }
   if (typeof ask !== 'string' || !ask.trim()) return undefined
   if (name !== undefined && (typeof name !== 'string' || !name.trim())) return undefined
   if (once !== undefined && typeof once !== 'boolean') return undefined
@@ -96,11 +143,19 @@ function manifest(value: unknown): Manifest | undefined {
     once: once ?? true,
     ...(secrets?.length ? { secrets: secrets as string[] } : {}),
     to: to ?? '@ultimate',
+    ...(agent ? { agent: agent as string } : {}),
+    ...(prompt ? { prompt: prompt as string } : {}),
+    ...(promptFile ? { promptFile: promptFile as string } : {}),
+    ...(subscribers ? { subscribers: subscribers as string[] } : {}),
+    ...(parsedSchedule
+      ? { schedule: parsedSchedule, timeout: (timeout as number | undefined) ?? 300 }
+      : {}),
   }
 }
-const committedManifest = ({ to, ...rest }: Manifest) => ({
+const committedManifest = ({ to, secrets, ...rest }: Manifest) => ({
   ...rest,
-  ...(to === '@ultimate' ? {} : { to }),
+  ...(secrets?.length ? { secrets } : {}),
+  ...(to === '@ultimate' || rest.subscribers !== undefined ? {} : { to }),
 })
 type Delivery = {
   sub: Automation
@@ -126,6 +181,7 @@ export type Prepared = {
   keyed?: KeyedCreateRetry
 }
 type Run = {
+  check?: TaskId
   child: GroupProcess
   group: Group
   active: boolean
@@ -135,6 +191,7 @@ type Run = {
   cleanup?: Promise<void>
   error?: string
   finished?: boolean
+  cancelTimeout?: () => void
   stopped?: 'pause' | 'restart' | 'shutdown'
 }
 
@@ -193,6 +250,8 @@ export function supervisor(
       try {
         parsed = manifest(JSON.parse(text))
         parsed?.secrets?.forEach(validateName)
+        if (parsed?.promptFile)
+          parsed.prompt = await readFile(join(projectDir(entry.name), parsed.promptFile), 'utf8')
       } catch {
         parsed = undefined
       }
@@ -204,22 +263,11 @@ export function supervisor(
   async function discover() {
     const found = await manifests()
     const gone = (s: Automation) => s.scope === 'project' && !found.has(s.id)
-    const fields = (sub: Automation) =>
-      JSON.stringify([
-        sub.name,
-        sub.script!.ask,
-        sub.script!.once,
-        sub.script!.secrets,
-        sub.script!.to,
-      ])
+    const fields = (sub: Automation) => JSON.stringify(sub.manifest)
     const differs = (subs: Record<string, Automation>) =>
       [...found].some(([id, m]) => {
         const sub = subs[id]
-        return (
-          !sub ||
-          (sub.scope === 'project' &&
-            fields(sub) !== JSON.stringify([m.name, m.ask, m.once, m.secrets, m.to]))
-        )
+        return !sub || (sub.scope === 'project' && fields(sub) !== JSON.stringify(m))
       }) || Object.values(subs).some(gone)
     const current =
       (await host.harness().snapshot(Automations, BACKGROUND_CONTEXT))?.automations ?? {}
@@ -237,30 +285,51 @@ export function supervisor(
           state.automations[id] = {
             id,
             scope: 'project',
+            manifest: m,
             name: m.name,
             enabled: false,
+            ...(m.schedule ? { schedule: m.schedule } : {}),
+            ...(m.agent ? { agent: m.agent } : {}),
+            ...(m.prompt ? { prompt: m.prompt } : {}),
             script: {
               ask: m.ask,
               once: m.once,
+              ...(m.timeout ? { timeout: m.timeout } : {}),
               ...(m.secrets ? { secrets: m.secrets } : {}),
               to: m.to,
               conversationId: await agentConversation(tx, prepared, id, m.name),
               state: 'stopped',
             },
-            subscribers: [m.to],
+            subscribers: m.subscribers ?? [m.to],
             runs: [],
             createdAt: now,
             updatedAt: now,
             fires: 0,
           }
-        else if (sub?.scope === 'project') {
+        else if (sub?.scope === 'project' && fields(sub) !== JSON.stringify(m)) {
+          const previous = sub.manifest
+          sub.manifest = m
           const before = sub.script!.to
-          sub.subscribers = [...new Set([...sub.subscribers.filter((s) => s !== before), m.to])]
+          sub.subscribers = m.subscribers ?? [
+            ...new Set([...sub.subscribers.filter((s) => s !== before), m.to]),
+          ]
           delete sub.script!.secrets
           sub.name = m.name
+          if (m.schedule) sub.schedule = m.schedule
+          else delete sub.schedule
+          if (sub.agent === previous?.agent) {
+            if (m.agent) sub.agent = m.agent
+            else delete sub.agent
+          }
+          if (sub.prompt === previous?.prompt) {
+            if (m.prompt) sub.prompt = m.prompt
+            else delete sub.prompt
+          }
+          delete sub.script!.timeout
           Object.assign(sub.script!, {
             ask: m.ask,
             once: m.once,
+            ...(m.timeout ? { timeout: m.timeout } : {}),
             to: m.to,
             ...(m.secrets ? { secrets: m.secrets } : {}),
           })
@@ -309,6 +378,11 @@ export function supervisor(
       `You own automation ${sub.id} "${sub.name}".`,
       `Ask: ${sub.script!.ask}`,
       `Mode: ${sub.script!.once ? 'one-shot' : 'recurring'}`,
+      ...(sub.schedule
+        ? [
+            `Scheduled check: ${describeSchedule(sub.schedule)}, timeout ${sub.script!.timeout ?? 300}s. Inspect once and exit; never sleep or loop. Stdout FIRE fires; quiet exit 0 wakes nobody.`,
+          ]
+        : []),
       `Named secret environment variables: ${sub.script!.secrets?.join(', ') || 'none'}`,
       `Executable: ${runPath(sub)}`,
       `Persistent memory: the folder ${join(folder(sub.id), 'state')} ($AUTOMATION_STATE); keep files inside it, such as $AUTOMATION_STATE/state.json.`,
@@ -337,6 +411,20 @@ export function supervisor(
       throw error
     }
   }
+  const Conclude = defineTask<{ watcher: ConversationId }, { phase: 'run' }, null>({
+    name: 'ultimate.automation-conclude',
+    version: 1,
+    initial: () => ({ phase: 'run' }),
+    phases: {
+      run: (task, runtime, ctx) =>
+        runtime.commit(async (tx) => {
+          await concludeWatcher(host, tx, task.input.watcher, task.input.watcher)
+          return terminal
+        }, ctx),
+    },
+    abort: (_task, runtime, ctx) =>
+      runtime.commit(() => ({ status: 'terminal', outcome: { status: 'aborted' } }), ctx),
+  })
   const Deliver = defineTask<Delivery, { phase: 'reset' } | { phase: 'deliver' }, null>({
     name: 'ultimate.automation-delivery',
     version: 1,
@@ -450,6 +538,7 @@ export function supervisor(
   function cleanup(id: string, pid: number, run?: Run): Promise<void> {
     if (run?.cleanup) return run.cleanup
     const work = (async () => {
+      run?.cancelTimeout?.()
       await stopGroup(pid, {
         pidFile: join(folder(id), 'pid'),
         leader: run?.group,
@@ -487,6 +576,7 @@ export function supervisor(
     if (run?.finished) return
     if (run) {
       run.finished = true
+      run.cancelTimeout?.()
       run.active = false
     }
     if (run?.child.pid) await cleanup(id, run.child.pid, run)
@@ -494,6 +584,15 @@ export function supervisor(
     if (reloadStableProcessState.closing && !run) return
     await host.harness().commit(async (tx) => {
       const sub = (await tx.doc(Automations)).automations[id]
+      const interrupted =
+        (run?.stopped === 'shutdown' || reloadStableProcessState.closing) &&
+        sub?.enabled &&
+        sub.script!.state === 'running'
+      const check = run?.check ?? sub?.script?.check
+      if (check && !interrupted) {
+        await tx.signal(check, CheckFinished, String(check), true)
+        if (sub?.script?.check === check) delete sub.script.check
+      }
       if (!sub || (run && sub.script!.pid !== run.child.pid)) return
       const done = sub.script!.once && sub.script!.state === 'done'
       const stopped = !!run?.stopped || reloadStableProcessState.closing
@@ -502,9 +601,11 @@ export function supervisor(
       const cleanRecurringExit =
         !sub.script!.once && !stopped && !done && said !== undefined && code === 0
       const now = Date.now()
-      const failed = !cleanRecurringExit && !stopped && !done
+      const quietCheck = !!sub.schedule && !error && code === 0
+      if (quietCheck) delete sub.script!.failures
+      const failed = !quietCheck && !cleanRecurringExit && !stopped && !done
       if (cleanRecurringExit || done)
-        await concludeWatcher(host, tx, sub.script!.conversationId, sub.script!.conversationId)
+        await tx.createTask(Conclude, { watcher: sub.script!.conversationId }, owner)
       if (cleanRecurringExit) {
         sub.script!.state = 'stopped'
         sub.enabled = false
@@ -595,6 +696,7 @@ export function supervisor(
     }
     const { child } = group
     const run: Run = {
+      check: sub.script!.check,
       child,
       group,
       active: true,
@@ -602,6 +704,11 @@ export function supervisor(
       queue: Promise.resolve(),
     }
     runs.set(id, run)
+    if (sub.schedule)
+      run.cancelTimeout = deadline((sub.script!.timeout ?? 300) * 1000, () => {
+        run.error = `Check exceeded ${sub.script!.timeout ?? 300}s timeout`
+        enqueue(() => finish(id, run, null, undefined, run.error))
+      })
     child.on('error', (error) => {
       run.error = error.message
     })
@@ -776,6 +883,58 @@ export function supervisor(
     await Promise.allSettled(launches)
     for (const [id, run] of runs) await stopProcess(id, run.child.pid, 'shutdown')
   }
+  const Check = defineTask<{ id: string }, { phase: 'run' | 'launch' | 'settled' }, null>({
+    name: 'ultimate.automation-check',
+    version: 1,
+    initial: () => ({ phase: 'run' }),
+    phases: {
+      run: (task, runtime, ctx) =>
+        runtime.commit(async (tx) => {
+          const sub = (await tx.doc(Automations)).automations[task.input.id]
+          if (
+            !sub?.enabled ||
+            sub.script?.state !== 'running' ||
+            sub.script.check ||
+            runs.get(sub.id)?.active
+          )
+            return terminal
+          sub.script.check = task.id
+          return { status: 'running', checkpoint: { phase: 'launch' } }
+        }, ctx),
+      launch: async (task, runtime, ctx) => {
+        const sub = (await runtime.snapshot(Automations, ctx))?.automations[task.input.id]
+        if (sub?.enabled && sub.script?.check === task.id && sub.script.state === 'running') {
+          await apply({ id: sub.id, action: 'resume' }).catch((error: unknown) => {
+            host.notice(`Automation ${sub.id}: ${String(error)}`)
+          })
+        }
+        await runtime.commit(async (tx) => {
+          const saved = (await tx.doc(Automations)).automations[task.input.id]
+          if (saved?.script?.check !== task.id) return terminal
+          if (!saved.enabled || saved.script.state !== 'running') {
+            delete saved.script.check
+            return terminal
+          }
+          return {
+            status: 'sleeping',
+            signals: [CheckFinished.key(String(task.id))],
+            checkpoint: { phase: 'settled' },
+          }
+        }, ctx)
+      },
+      settled: (_task, runtime, ctx) => runtime.commit(() => terminal, ctx),
+    },
+    abort: async (task, runtime, ctx) => {
+      const sub = (await runtime.snapshot(Automations, ctx))?.automations[task.input.id]
+      if (sub?.script?.check === task.id)
+        await apply({ id: sub.id, action: 'pause', previousPid: sub.script.pid })
+      await runtime.commit(async (tx) => {
+        const saved = (await tx.doc(Automations)).automations[task.input.id]
+        if (saved?.script?.check === task.id) delete saved.script.check
+        return { status: 'terminal', outcome: { status: 'aborted' } }
+      }, ctx)
+    },
+  })
   const open = async () => {
     reloadStableProcessState.closing = false
     let runtimeFoldersBeyondLedger: Dirent[]
@@ -793,13 +952,27 @@ export function supervisor(
       if (pid) await cleanup(entry.name, pid, runs.get(entry.name))
     }
     await discover()
+    await host.harness().commit(async (tx) => {
+      for (const sub of Object.values((await tx.doc(Automations)).automations)) {
+        if (!sub.script?.check || (sub.enabled && sub.script.state !== 'stopped')) continue
+        await tx.signal(sub.script.check, CheckFinished, String(sub.script.check), true)
+        delete sub.script.check
+      }
+    }, BACKGROUND_CONTEXT)
     const restartStateAfterDiscovery = await host
       .harness()
       .snapshot(Automations, BACKGROUND_CONTEXT)
     for (const sub of Object.values(restartStateAfterDiscovery?.automations ?? {})) {
-      if (sub.script?.state !== 'running' || !sub.enabled) continue
+      if (sub.script?.state !== 'running' || !sub.enabled || (sub.schedule && !sub.script.check))
+        continue
       try {
-        await launch(sub.id)
+        if (sub.script.check) {
+          const check = await host
+            .harness()
+            .commit((tx) => tx.task(sub.script!.check!), BACKGROUND_CONTEXT)
+          if (check?.abortRequested || check?.state.status === 'terminal') continue
+        }
+        await apply({ id: sub.id, action: 'resume' })
       } catch (error) {
         host.notice(`Automation ${sub.id}: ${String(error)}`)
         await finish(sub.id, undefined, null, undefined, String(error))
@@ -807,6 +980,8 @@ export function supervisor(
     }
   }
   return {
+    Check,
+    Conclude,
     Deliver,
     status,
     apply,
@@ -815,6 +990,7 @@ export function supervisor(
     open,
     close,
     runPath,
+    folder,
     discover,
     deliver,
     trusted,

@@ -147,6 +147,7 @@ async function fixture() {
   const records = async () =>
     Object.values((await opened.harness.snapshot(Automations, context))?.automations ?? {})
   return {
+    provided,
     prepared,
     extension,
     disableDependency: () => {
@@ -497,7 +498,12 @@ it('validates one trigger, project script scope and action targets before creati
     'Exactly one',
   )
   await expect(
-    f.action('create', { name: 'Both', schedule: 'every 1d', ask: 'Watch', prompt: 'Hello' }),
+    f.action('create', {
+      name: 'Both',
+      schedule: 'every 1d',
+      event: { name: 'unknown' },
+      prompt: 'Hello',
+    }),
   ).rejects.toThrow('Exactly one')
   await expect(
     f.action('create', {

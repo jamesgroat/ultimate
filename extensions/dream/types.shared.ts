@@ -23,6 +23,7 @@ export type Seed = {
   }[]
   open: { id: ConversationId; title: string; label?: string }[]
   automations: {
+    key?: string
     name: string
     prompt?: string
     subscribers?: string[]
@@ -33,6 +34,7 @@ export type Seed = {
     model?: { provider: string; modelId: string }
     thinking?: ModelThinkingLevel
   }[]
+  transfers?: import('../automations/api.ts').ScriptTransfer[]
   scripts: {
     id: string
     scope?: 'project'
