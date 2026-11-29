@@ -34,7 +34,7 @@ function Fill(props: { duration: number; class: string }) {
 }
 
 export function SendButton(props: {
-  messageId: number
+  messageId: number | string
   phase: Phase
   disabled: boolean
   label: string
