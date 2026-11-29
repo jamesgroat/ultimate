@@ -9,6 +9,7 @@ export function Footer(props: {
   drafts: Drafts
   update: (change: (drafts: Drafts) => Drafts) => boolean
   sending: boolean
+  disabled?: boolean
   error?: string
   onSend: (source: Parameters<typeof writingAs>[0]) => Promise<void>
 }) {
@@ -38,7 +39,11 @@ export function Footer(props: {
             label="Overall note"
             minimal
             name="the overall review note"
-            onSubmit={() => (over() || uploading() ? Promise.resolve() : props.onSend(writerNow()))}
+            onSubmit={() =>
+              props.disabled || over() || uploading()
+                ? Promise.resolve()
+                : props.onSend(writerNow())
+            }
             onUploading={setUploading}
             onValue={keepNote}
             placeholder="An overall note for the review (optional)"
@@ -101,7 +106,7 @@ export function Footer(props: {
             Discard
           </Button>
           <Button
-            disabled={props.sending || over() || uploading()}
+            disabled={props.disabled || props.sending || over() || uploading()}
             onClick={(_, details) => props.onSend(details.source)}
             size="xs"
           >
