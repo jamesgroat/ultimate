@@ -106,7 +106,8 @@ function setVisibility(state: DocumentVisibilityState) {
   flush()
 }
 
-import { registry, store } from '../../../../web/src/sdk/client.ts'
+import { shellKeys } from '../../../../web/src/sdk/actions.ts'
+import { registry, store, uiState } from '../../../../web/src/sdk/client.ts'
 import { OpeningBar, Rail } from '../../rail.solid.tsx'
 import { PhoneButton, Picker } from '../../picker.solid.tsx'
 
@@ -516,4 +517,104 @@ it('rings a tile amber while a question waits, even while it works, and glows on
   harness.projects = [harness.projects[0], { ...harness.projects[1], busy: 0 }]
   await advance(4_000)
   expect(swatch().className).not.toContain('animate-glow')
+})
+
+it('groups configured remote machines under their name, marking one whose status is unavailable', async () => {
+  harness.projects = [
+    ...harness.projects,
+    { name: 'mining', machine: 'omarchy', url: 'http://omarchy:4747', current: false, busy: 1 },
+    {
+      name: 'vault',
+      machine: 'vault',
+      url: 'https://vault.ts.net',
+      current: false,
+      unavailable: true,
+    },
+  ]
+  const container = await mount()
+  await openRail(container)
+  expect(container.querySelector('[title="omarchy"]')).not.toBeNull()
+  expect(container.querySelector('[title="vault"]')).not.toBeNull()
+  const vault = container.querySelector<HTMLAnchorElement>('a[data-project="vault"]')!
+  expect([vault.getAttribute('href'), vault.parentElement?.title]).toEqual([
+    'https://vault.ts.net/',
+    'Vault · :443 · unavailable',
+  ])
+  expect(vault.textContent).toContain('unavailable')
+})
+
+it('an agent opens this instance’s Inbox from its count without leaving the page', async () => {
+  harness.projects[0].questions = 1
+  const container = await mount()
+  const link = container.querySelector<HTMLAnchorElement>('a[aria-label^="Open Ultimate’s Inbox"]')!
+  expect(link.href).toBe('http://127.0.0.1:4747/?inbox=')
+  expect(link.parentElement?.closest('a')).toBeNull()
+  const control = agent
+    .snapshot()
+    .find((entry) => !entry.offPage && entry.label === link.ariaLabel)!
+  const pressed = agent.act({ steps: [{ ref: control.ref, action: 'press' }] })
+  await advance(100)
+  expect(await pressed).toMatchObject({ ok: true })
+  expect(uiState.get(shellKeys.surface)).toBe('inbox')
+  expect(container.textContent).not.toContain('opening…')
+})
+
+it('keeps same-named remote Inbox links isolated by machine and leaves aggregate counts informational', async () => {
+  harness.projects = [
+    {
+      name: 'my-app',
+      url: 'https://first.example:4747',
+      machine: 'first',
+      current: false,
+      questions: 2,
+    },
+    {
+      name: 'my-app',
+      url: 'https://second.example:4747',
+      machine: 'second',
+      current: false,
+      questions: 3,
+    },
+  ]
+  const container = await mount()
+  await openRail(container)
+  const links = [
+    ...container.querySelectorAll<HTMLAnchorElement>('a[aria-label^="Open My App’s Inbox"]'),
+  ]
+  expect(links.map((link) => link.href)).toEqual([
+    'https://first.example:4747/?inbox=',
+    'https://second.example:4747/?inbox=',
+  ])
+  expect(new Set(links.map((link) => link.ariaLabel)).size).toBe(2)
+  const aggregate = [...container.querySelectorAll('span')].find(
+    (element) => element.textContent === '5 for you',
+  )!
+  expect(aggregate.closest('a, button')).toBeNull()
+  await expectDistinctAgentNames(agent)
+})
+
+it('shows the opening bar after a click until the page is left, shown again, or 15 s pass', async ({
+  onTestFinished,
+}) => {
+  const container = await mount()
+  const bar = () => container.querySelector('.animate-sweep')
+  const evalRow = container.querySelector<HTMLAnchorElement>('a[data-project="ultimate-eval"]')!
+  const preventNavigation = (event: MouseEvent) => event.preventDefault()
+  window.addEventListener('click', preventNavigation)
+  onTestFinished(() => window.removeEventListener('click', preventNavigation))
+  evalRow.click()
+  flush()
+  expect(bar()).not.toBeNull()
+  expect(evalRow.ariaLabel).toContain('opening')
+  expect(evalRow.parentElement?.title).toContain('opening')
+  window.dispatchEvent(new Event('pageshow'))
+  flush()
+  expect(bar()).toBeNull()
+
+  evalRow.click()
+  flush()
+  await advance(14_999)
+  expect(bar()).not.toBeNull()
+  await advance(1)
+  expect(bar()).toBeNull()
 })
