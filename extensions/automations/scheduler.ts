@@ -35,6 +35,7 @@ async function definition(host: ExtensionHost, name: string) {
 export function scheduler(
   host: ExtensionHost,
   Automations: typeof Ledger,
+  check: (tx: Tx, a: Automation) => Promise<void>,
   deliver: (
     tx: Tx,
     a: Automation,
@@ -359,10 +360,15 @@ export function scheduler(
         runtime.commit(async function atomicFireRunCheckpoint(tx) {
           const a = (await tx.doc(Automations)).automations[task.input.id]
           if (!a?.enabled || a.scheduler !== task.id) return retiredSchedulerOnly
-          await fire(tx, a, runtime.now())
+          if (a.script) await check(tx, a)
+          else await fire(tx, a, runtime.now())
           delete a.nextAt
-          if (!a.enabled || a.schedule!.kind === 'at') {
+          if (!a.enabled || (a.schedule!.kind === 'at' && !a.script)) {
             a.enabled = false
+            delete a.scheduler
+            return retiredSchedulerOnly
+          }
+          if (a.schedule!.kind === 'at') {
             delete a.scheduler
             return retiredSchedulerOnly
           }

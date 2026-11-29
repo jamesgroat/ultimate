@@ -28,7 +28,7 @@ import { agentDefinitions } from '../../lib/agents.ts'
 import { validateName } from '../../lib/secrets.ts'
 import { groupAlive } from '../../lib/process-group.ts'
 import { writeJson } from '../../lib/json-file.ts'
-import { SubagentsApi } from '../subagents/api.ts'
+import { Standing, SubagentsApi } from '../subagents/api.ts'
 import { MessagesApi } from '../messages/api.ts'
 import { Branches, WorkspacesApi } from '../workspaces/api.ts'
 import { ConversationsApi } from '../conversations/api.ts'
@@ -51,6 +51,7 @@ import {
 } from './refs.ts'
 import { describeNext, describeSchedule, nextAt, parseSchedule } from './schedule.ts'
 import { scheduler } from './scheduler.ts'
+import { copyScript } from './transfer.ts'
 import { triggers, describeTrigger } from './triggers.ts'
 import { concludeWatcher, supervisor } from './supervisor.ts'
 import type { Prepared } from './supervisor.ts'
@@ -130,7 +131,23 @@ const operations = [
 ] as const
 const backends = new WeakMap<ExtensionHost, ReturnType<typeof backend>>()
 function backend(host: ExtensionHost) {
-  const schedule = scheduler(host, Automations, (...args) => scripts.deliver(...args))
+  const schedule = scheduler(
+    host,
+    Automations,
+    async (tx, a) => {
+      if (a.script?.state === 'running')
+        await tx.createTask(
+          scripts.Check,
+          { id: a.id },
+          {
+            ownership: { kind: 'conversation' },
+            conversationId: ROOT_CONVERSATION_ID,
+            background: true,
+          },
+        )
+    },
+    (...args) => scripts.deliver(...args),
+  )
   const scripts = supervisor(host, Automations, schedule.fire)
   const trigger = triggers(host, Automations, schedule.fire, schedule.scanRunsBeforeWrites)
   const {
@@ -203,6 +220,9 @@ function backend(host: ExtensionHost) {
         name: required(args.name, 'name'),
         ask: required(args.ask, 'ask'),
         once: args.once ?? true,
+        ...(args.schedule
+          ? { schedule: parseSchedule(args.schedule), timeout: args.timeout ?? 300 }
+          : {}),
         ...(args.secrets?.length ? { secrets: args.secrets } : {}),
         to: args.to,
         ...profileOf(args),
@@ -256,11 +276,19 @@ function backend(host: ExtensionHost) {
     if (
       args.action === 'update' &&
       sub.scope === 'project' &&
-      [args.name, args.ask, args.once, args.secrets, ...RUN_PROFILE.map((key) => args[key])].some(
-        (value) => value !== undefined,
-      )
+      [
+        args.name,
+        args.ask,
+        args.once,
+        args.secrets,
+        args.schedule,
+        args.timeout,
+        ...RUN_PROFILE.map((key) => args[key]),
+      ].some((value) => value !== undefined)
     ) {
       const script = sub.script!
+      const defaults = manifest(JSON.parse(await readFile(join(projectDir(id), MANIFEST), 'utf8')))
+      if (!defaults) throw new Error(`Invalid manifest for ${id}`)
       prepared.previousAsk = script.ask
       prepared.previousOnce = script.once
       const changed = (key: (typeof RUN_PROFILE)[number]) =>
@@ -270,20 +298,28 @@ function backend(host: ExtensionHost) {
         !(args.subscribers ?? sub.subscribers).length &&
         (args.subscribers || script.to)
       if (reachesNoOne) throw new Error('At least one of prompt or subscribers is required')
+      const profile: Record<string, unknown> = Object.fromEntries(
+        RUN_PROFILE.map((key) => [key, changed(key)]),
+      )
+      if (defaults.promptFile && args.prompt === undefined) delete profile.prompt
+      else delete defaults.promptFile
       await writeJson(
         join(projectDir(id), MANIFEST),
-        committedManifest(
-          manifest({
-            name: args.name?.trim() ?? sub.name,
-            ask: args.ask?.trim() ?? script.ask,
-            once: args.once ?? script.once,
-            ...((args.secrets ?? script.secrets)?.length
-              ? { secrets: args.secrets ?? script.secrets }
-              : {}),
-            to: script.to,
-            ...Object.fromEntries(RUN_PROFILE.map((key) => [key, changed(key)])),
-          })!,
-        ),
+        committedManifest({
+          ...defaults,
+          name: args.name?.trim() ?? sub.name,
+          ask: args.ask?.trim() ?? script.ask,
+          once: args.once ?? script.once,
+          ...(args.schedule || sub.schedule
+            ? {
+                schedule: args.schedule ? parseSchedule(args.schedule) : sub.schedule,
+                timeout: args.timeout ?? script.timeout ?? 300,
+              }
+            : {}),
+          secrets: args.secrets ?? script.secrets,
+          to: script.to,
+          ...profile,
+        }),
       )
       await discover()
     }
@@ -382,12 +418,14 @@ function backend(host: ExtensionHost) {
         script: {
           ask: required(args.ask, 'ask'),
           once: args.once ?? true,
+          ...(args.schedule ? { timeout: args.timeout ?? 300 } : {}),
           conversationId,
           state: 'writing',
           ...(args.secrets ? { secrets: args.secrets } : {}),
         },
         subscribers,
         ...runProfile,
+        ...(args.schedule ? { schedule: parseSchedule(args.schedule) } : {}),
         createdAt: now,
         updatedAt: now,
         runs: [],
@@ -414,6 +452,19 @@ function backend(host: ExtensionHost) {
       sub.script!.state = 'running'
       const crashSweepPid = () => sub.script!.pid
       delete sub.script!.error
+      if (sub.schedule && args.action === 'resume') {
+        if (!sub.scheduler)
+          sub.scheduler = await tx.createTask(
+            schedule.Scheduler,
+            { id },
+            {
+              ownership: { kind: 'conversation' },
+              conversationId: ROOT_CONVERSATION_ID,
+              background: true,
+            },
+          )
+        return { result: sub }
+      }
       return {
         result: sub,
         effect: {
@@ -424,6 +475,8 @@ function backend(host: ExtensionHost) {
       }
     } else if (args.action === 'pause' || args.action === 'delete' || args.action === 'escalate') {
       const pid = sub.script!.pid
+      const abort = sub.scheduler
+      delete sub.scheduler
       const watcher = sub.script!.conversationId
       const stopsWatcher = args.action !== 'escalate' && caller !== watcher
       if (args.action === 'escalate')
@@ -439,6 +492,7 @@ function backend(host: ExtensionHost) {
       return {
         result: args.action === 'delete' ? { id } : sub,
         effect: { id, action: 'pause', ...(pid ? { previousPid: pid } : {}) },
+        ...(abort ? { abort } : {}),
         ...(stopsWatcher ? { stop: watcher } : {}),
       }
     }
@@ -459,8 +513,12 @@ function backend(host: ExtensionHost) {
     if (args.action === 'create') {
       required(args.name, 'name')
       if (
-        [args.schedule, args.ask, args.event, args.condition].filter((value) => value !== undefined)
-          .length !== 1
+        [
+          args.ask === undefined ? args.schedule : undefined,
+          args.ask,
+          args.event,
+          args.condition,
+        ].filter((value) => value !== undefined).length !== 1
       )
         throw new Error('Exactly one of schedule, ask, event or condition is required')
       if (args.scope !== undefined && args.scope !== 'user' && args.scope !== 'project')
@@ -503,6 +561,11 @@ function backend(host: ExtensionHost) {
     if (args.name !== undefined) required(args.name, 'name')
     const removesPromptRun = () => args.action !== 'create' && args.prompt === ''
     if (args.prompt !== undefined && !removesPromptRun()) required(args.prompt, 'prompt')
+    if (
+      args.timeout !== undefined &&
+      (!Number.isInteger(args.timeout) || args.timeout < 1 || args.timeout > 3600)
+    )
+      throw new Error('timeout must be an integer from 1 to 3600 seconds')
     if (args.once !== undefined && typeof args.once !== 'boolean')
       throw new Error('once must be boolean')
     if (
@@ -518,7 +581,9 @@ function backend(host: ExtensionHost) {
       )
       if (
         (args.ask !== undefined && !a.script) ||
-        (nonScriptTriggers.length > 0 && !!a.script) ||
+        (nonScriptTriggers.length > 0 &&
+          !!a.script &&
+          (!args.schedule || !!args.event || !!args.condition)) ||
         nonScriptTriggers.length > 1
       )
         throw new Error('Cannot change trigger kind')
@@ -679,6 +744,7 @@ function backend(host: ExtensionHost) {
       if (a.script) {
         if (args.ask !== undefined) a.script.ask = required(args.ask, 'ask')
         if (args.once !== undefined) a.script.once = args.once
+        if (args.timeout !== undefined) a.script.timeout = args.timeout
         if (args.secrets !== undefined) a.script.secrets = args.secrets
       }
       if (args.agent !== undefined) {
@@ -687,7 +753,12 @@ function backend(host: ExtensionHost) {
       }
       if (args.model !== undefined) a.model = args.model
       if (args.thinking !== undefined) a.thinking = args.thinking
-      if (a.script && (a.script.ask !== preDiscoveryAsk || a.script.once !== preDiscoveryOnce)) {
+      if (
+        a.script &&
+        (a.script.ask !== preDiscoveryAsk ||
+          a.script.once !== preDiscoveryOnce ||
+          !isDeepStrictEqual(a.schedule, oldSchedule))
+      ) {
         const { pid } = a.script
         a.enabled = true
         a.script.state = 'writing'
@@ -859,6 +930,101 @@ export default function automations(host: ExtensionHost) {
   const api = backend(host)
   backends.set(host, api)
   host.implement(AutomationsApi, {
+    exportScripts: async () => {
+      const state = await host.harness().snapshot(Automations, BACKGROUND_CONTEXT)
+      const standing = await host
+        .harness()
+        .snapshot(Standing, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)
+      return Object.values(state?.automations ?? {})
+        .filter((a) => a.script && (a.enabled || a.script.state !== 'done'))
+        .map((a) => {
+          const automation = json(a)
+          const transfer = {
+            automation,
+            source: api.runPath(a),
+            state: join(api.folder(a.id), 'state'),
+          }
+          try {
+            automation.subscribers = a.subscribers.map((s) => {
+              if (typeof s === 'string') return s
+              const name = Object.keys(standing ?? {}).find(
+                (candidate) => standing![candidate] === s,
+              )
+              if (!name) throw new Error(`Subscriber #${s} is not a standing agent`)
+              return `@${name}`
+            })
+            if (a.script && !['running', 'stopped'].includes(a.script.state))
+              throw new Error(`Script is ${a.script.state}; recreate after review`)
+            if (a.condition?.of.startsWith('#')) throw new Error('Context target is chapter-local')
+            return transfer
+          } catch (error) {
+            return { ...transfer, error: String(error) }
+          }
+        })
+    },
+    adoptScript: async (transfer, key) => {
+      if (transfer.error) throw new Error(transfer.error)
+      const state = await host.harness().snapshot(Automations, BACKGROUND_CONTEXT)
+      const existing = Object.values(state?.automations ?? {}).find((a) => a.transferKey === key)
+      let adopted = existing
+      if (!adopted) {
+        const source = transfer.automation
+        if (source.scope === 'project') {
+          await api.discover()
+          const project = await api.status(source.id)
+          if (project.scope !== 'project')
+            throw new Error(`Project script ${source.id} is unavailable`)
+          await access(api.runPath(project), constants.X_OK)
+        }
+        const prepared = await api.agentFor()
+        adopted = await host.harness().commit(async (tx) => {
+          const ledger = await tx.doc(Automations)
+          const replay = Object.values(ledger.automations).find((a) => a.transferKey === key)
+          if (replay) return json(replay)
+          const id = source.scope === 'project' ? source.id : `A${ledger.next++}`
+          const previous = ledger.automations[id]
+          const a = json(source)
+          a.id = id
+          a.transferKey = key
+          a.transferReady = false
+          a.enabled = false
+          a.runs = []
+          a.fires = 0
+          delete a.scheduler
+          delete a.nextAt
+          delete a.recentFires
+          delete (a as typeof a & { branches?: unknown }).branches
+          a.script = {
+            ask: source.script!.ask,
+            once: source.script!.once,
+            ...(source.script!.timeout ? { timeout: source.script!.timeout } : {}),
+            ...(source.script!.secrets ? { secrets: source.script!.secrets } : {}),
+            ...(source.script!.to ? { to: source.script!.to } : {}),
+            conversationId:
+              previous?.script?.conversationId ??
+              (await api.agentConversation(tx, prepared, id, a.name)),
+            state: 'stopped',
+          }
+          ledger.automations[id] = a
+          return json(a)
+        }, BACKGROUND_CONTEXT)
+      }
+      if (!adopted.transferReady) {
+        await copyScript(transfer, join(api.folder(adopted.id), 'run'))
+        adopted = await host.harness().commit(async (tx) => {
+          const a = (await tx.doc(Automations)).automations[adopted!.id]
+          a.transferReady = true
+          a.enabled = transfer.automation.enabled
+          a.script!.state = a.enabled ? 'running' : 'stopped'
+          return json(a)
+        }, BACKGROUND_CONTEXT)
+      }
+      if (adopted.enabled) {
+        if (adopted.schedule) await api.operate({ action: 'resume', id: adopted.id })
+        else await api.apply({ effect: { id: adopted.id, action: 'resume' } })
+      }
+      return adopted
+    },
     create: async (args) => (await api.operate({ ...args, action: 'create' })) as Automation,
     delete: async (id) => void (await api.operate({ action: 'delete', id })),
     resume: async (id) => (await api.operate({ action: 'resume', id }), api.status(id)),
@@ -888,7 +1054,14 @@ export default function automations(host: ExtensionHost) {
   })
   return defineExtension({
     name: 'automations',
-    tasks: [api.Scheduler, api.RunTask, api.Deliver, api.trigger.IdleWaker],
+    tasks: [
+      api.Scheduler,
+      api.RunTask,
+      api.Check,
+      api.Conclude,
+      api.Deliver,
+      api.trigger.IdleWaker,
+    ],
     hooks: [
       hook(GenerationTask, {
         onYield: async (answer, hookApi, ctx) => {
@@ -927,7 +1100,7 @@ export default function automations(host: ExtensionHost) {
         ),
         executionMode: SUBSCRIBERS_IN_CALL_ORDER,
         description:
-          'Automate background work: one trigger (schedule, ask, event or condition) and one or both actions (prompt, subscribers: #id|@name). create {name, trigger, prompt?, subscribers?, key?, …}; with neither action the caller subscribes. To be reminded or woken, subscribe (cheap); add a prompt only when fresh work must run (a whole agent turn every fire). schedule: cron "0 9 * * 1-5" Europe/Vienna, at <ISO time>, in 30m, every 15m. ask: a watcher writes a supervised script that fires on stdout FIRE (tokens only for setup and repair); once defaults to true, so the first FIRE finishes it: pass once:false to keep watching. event {name,where?}: action events lists them. condition {metric:"context",of:"@name"|"#id",above}. list; these take {id}: update, pause, resume, run, runs, log, abort {runId}, escalate {reason}, subscribe/unsubscribe {to?}, delete. Details: extensions/automations/README.md in the Ultimate clone.',
+          'Automate background work: one trigger (schedule, ask, event or condition) and one or both actions (prompt, subscribers: #id|@name). create {name, trigger, prompt?, subscribers?, key?, …}; with neither action the caller subscribes. To be reminded or woken, subscribe (cheap); add a prompt only when fresh work must run (a whole agent turn every fire). schedule: cron "0 9 * * 1-5" Europe/Vienna, at <ISO time>, in 30m, every 15m. ask: a watcher writes a supervised script that fires on stdout FIRE (tokens only for setup and repair); once defaults to true, so the first FIRE finishes it: pass once:false to keep watching. ask+schedule runs one bounded check per tick (timeout 1–3600s, default 300); quiet exit 0 wakes nobody, stdout FIRE fires. event {name,where?}: action events lists them. condition {metric:"context",of:"@name"|"#id",above}. list; these take {id}: update, pause, resume, run, runs, log, abort {runId}, escalate {reason}, subscribe/unsubscribe {to?}, delete. Details: extensions/automations/README.md in the Ultimate clone.',
         parameters: obj({
           action: strEnum(operations),
           id: opt(str()),
@@ -950,6 +1123,7 @@ export default function automations(host: ExtensionHost) {
             }),
           ),
           once: opt(bool()),
+          timeout: opt(int({ minimum: 1, maximum: 3600 })),
           secrets: opt(arr(str())),
           prompt: opt(str()),
           agent: opt(str()),

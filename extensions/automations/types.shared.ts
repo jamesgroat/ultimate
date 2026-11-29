@@ -26,6 +26,9 @@ export type Subscriber = ConversationId | StandingAgentName
 export type Automation = {
   id: string
   scope?: 'project'
+  manifest?: Manifest
+  transferKey?: string
+  transferReady?: boolean
   key?: CreateIdempotencyKey
   name: string
   enabled: boolean
@@ -49,6 +52,8 @@ export type Automation = {
   script?: {
     ask: string
     once: boolean
+    timeout?: number
+    check?: TaskId
     secrets?: string[]
     to?: string
     profileFromManifest?: true
@@ -87,6 +92,7 @@ export type CreateArgs = {
     idleFor?: number
   }
   once?: boolean
+  timeout?: number
   secrets?: string[]
   prompt?: string
   agent?: string
@@ -115,7 +121,13 @@ export type Manifest = {
   once: boolean
   secrets?: string[]
   to?: string
+  schedule?: Schedule
+  timeout?: number
+  promptFile?: string
+  subscribers?: string[]
 } & RunProfile
+export const checkTimeout = (value: unknown) =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 3600
 export const STANDING = /^@[a-zA-Z0-9_-]+$/
 export const FAILURE_LIMIT = 3
 export type Effect = { id: string; action: string; previousPid?: number }

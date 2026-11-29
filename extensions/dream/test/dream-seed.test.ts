@@ -17,6 +17,7 @@ import todosExtension, { Todos } from '../../todos/server.ts'
 import { Standing, SubagentsApi } from '../../subagents/api.ts'
 import automations, { actions as automationActions, Automations } from '../../automations/server.ts'
 import type { Automation } from '../../automations/types.shared.ts'
+import { AutomationsApi } from '../../automations/api.ts'
 import type { Seed } from '../types.shared.ts'
 import type { ConversationSummary } from '../../../shared/protocol.ts'
 import dream, { Next } from '../server.ts'
@@ -90,7 +91,7 @@ async function fixture({ todos = true } = {}) {
     notice: () => {},
     want: services.want,
     conversations: () => summaries,
-    need: () => ({
+    need: (token) => token === AutomationsApi ? services.need(AutomationsApi) : ({
       concludedIn: async () => concluded,
       residents: async () => [{ name: 'ultimate', description: '' }],
       standing: async () =>
@@ -266,7 +267,7 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
     todos: 1,
     questions: 3,
     automations: 1,
-    scripts: 2,
+    scripts: 3,
   })
   expect(seed.memories.constructor).toMatchObject({ line: 'Builds' })
   expect(seed.continues).toEqual({
@@ -318,8 +319,9 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
       text: `Recreate script A1 (Watch it): Watch the build · prompt: Summarise · tested run file and state: ${join(f.home, '.ultimate/automations', basename(f.home), 'A1')}/run and state/`,
       owner: 'ultimate',
     },
+    { text: 'Recreate script A2 (Stopped): Ignore', owner: 'ultimate' },
   ])
-  expect(after.todos.next).toBe(4)
+  expect(after.todos.next).toBe(5)
   const cards = (await f.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))!.messages
   const currentUltimate = (await f.harness.snapshot(Standing, ROOT_CONVERSATION_ID, context))!
     .ultimate
@@ -361,9 +363,9 @@ it('carries the seed into a fresh chapter once, including user memory, the hando
   const said = (entry.model![0] as { content: string }).content
   expect(said).toContain('- the-beginning#40 (coordinator): Preview round\n')
   expect(said).toContain('- the-beginning#41 (side-chat): Is it hand-written?\n')
-  expect(said).toContain('- Question the-beginning#100 from the-beginning#1: Which 100?\n')
+  expect(said).toContain('- Question the-beginning#100 from the-beginning#1: Question 100\n')
   expect(JSON.stringify(entry.model)).toContain(
-    '3 memories, 1 todos, 3 questions, 1 automations, 2 scripts',
+    '3 memories, 1 todos, 2 questions, 1 automations, 3 scripts',
   )
   // Simulate the crash window: creation committed but dream did not record its automation receipt.
   await f.harness.commit(async (tx) => {
