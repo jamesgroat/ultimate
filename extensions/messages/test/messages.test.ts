@@ -1,4 +1,4 @@
-import type { ConversationId, TaskId, EntryId } from '@earendil-works/pi-durable'
+import type { ConversationId, TaskId, EntryId, JsonObject } from '@earendil-works/pi-durable'
 import { fauxProvider } from '@earendil-works/pi-ai/providers/faux'
 import {
   eventHost,
@@ -41,6 +41,7 @@ import { Metadata } from '../../../server/metadata.ts'
 import { emit } from '../../../server/events.ts'
 import messagesExtension, { actions } from '../server.ts'
 import { MessageEntry } from '../../entries/refs.ts'
+import { AskAnswers, answerText } from '../answer.ts'
 import { working } from '../route.ts'
 import { delivery } from '../delivery.ts'
 import { append } from '../log.ts'
@@ -2484,4 +2485,81 @@ it('names the project when another Ultimate cannot be reached, and marks the mes
   await expect(
     stopped.service().tell(ROOT_CONVERSATION_ID, { project: 'poe2-rust', text: 'Hi' }, context),
   ).rejects.toThrow('poe2-rust is not running on this machine')
+})
+
+it('does not invent model provenance or end a later run for a service-admitted user card', async () => {
+  const f = await fixture()
+  await sendMessage(
+    f.host,
+    f.recipient.id,
+    { to: 'user', text: 'Service card', questions: [{ text: 'Ship it?', kind: 'confirm' }] },
+    context,
+  )
+  expect(
+    (await f.opened.harness.snapshot(AskAnswers, f.recipient.id, context))?.answers ?? {},
+  ).toEqual({})
+  await (
+    await f.recipient.submit({ type: 'input', content: 'Ordinary continuation' }, context)
+  ).wait(context)
+  const view = await f.recipient.context(context)
+  expect(view.entries.at(-1)?.model?.[0]).toMatchObject({
+    role: 'assistant',
+    content: [{ type: 'text', text: 'Answer: Ordinary continuation' }],
+  })
+  expect(
+    (await f.opened.harness.snapshot(AskAnswers, f.recipient.id, context))?.answers ?? {},
+  ).toEqual({})
+})
+
+it('scopes native ask card provenance to the current round when call IDs are reused', async () => {
+  const server = await codemodeFixture()
+  try {
+    const run = async (name: string, args: JsonObject, final: string) => {
+      server.host.faux!.setResponses([
+        fauxAssistantMessage([fauxToolCall(name, args, { id: 'm' })], { stopReason: 'toolUse' }),
+        fauxAssistantMessage(final),
+      ])
+      await (
+        await server.root.submit({ type: 'input', content: 'Run the next step' }, context)
+      ).wait(context)
+      const view = await server.root.context(context)
+      const call = view.entries.findLast((entry) => {
+        const model = entry.model?.[0]
+        return model?.role === 'assistant' && model.content.some((part) => part.type === 'toolCall')
+      })!
+      return { view, call }
+    }
+    for (const text of ['First card', 'Second card']) {
+      const args = { text, questions: [{ text: 'Ship it?', kind: 'confirm' }] }
+      const name = 'ask'
+      const input: JsonObject = args
+      const { view, call } = await run(name, input, 'Unexpected continuation')
+      expect(view.entries.at(-1)?.kind).toBe('pi.tool-result')
+      expect(
+        await server.harness.commit((tx) => answerText(tx, server.root.id, call.id), context),
+      ).toBe(text)
+    }
+    expect(
+      (await server.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))?.messages.map(
+        (message) => message.text,
+      ),
+    ).toEqual(['First card', 'Second card'])
+    const cases: { name: string; args: JsonObject }[] = [
+      { name: 'ask', args: { text: 'Invalid card', questions: [] } },
+      { name: 'codemode', args: { code: 'text("no new card")' } },
+    ]
+    for (const { name, args } of cases) {
+      const { view, call } = await run(name, args, 'Continued without a card')
+      expect(view.entries.at(-1)?.model?.[0]).toMatchObject({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Continued without a card' }],
+      })
+      expect(
+        (await server.harness.snapshot(AskAnswers, server.root.id, context))?.answers[call.id],
+      ).toBeUndefined()
+    }
+  } finally {
+    await server.vite.watcher.close()
+    await server.close()
+  }
 })
