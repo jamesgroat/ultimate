@@ -286,6 +286,8 @@ export function supervisor(
             id,
             scope: 'project',
             manifest: m,
+            ...(m.prompt ? { manifestPrompt: m.prompt } : {}),
+            overrides: {},
             name: m.name,
             enabled: false,
             ...(m.schedule ? { schedule: m.schedule } : {}),
@@ -308,23 +310,32 @@ export function supervisor(
           }
         else if (sub?.scope === 'project' && fields(sub) !== JSON.stringify(m)) {
           const previous = sub.manifest
+          sub.overrides ??= previous
+            ? {
+                agent: sub.agent !== previous.agent,
+                prompt: sub.prompt !== (sub.manifestPrompt ?? previous.prompt),
+              }
+            : { agent: true, prompt: true, subscribers: true }
           sub.manifest = m
           const before = sub.script!.to
-          sub.subscribers = m.subscribers ?? [
-            ...new Set([...sub.subscribers.filter((s) => s !== before), m.to]),
-          ]
+          if (!sub.overrides.subscribers)
+            sub.subscribers = m.subscribers ?? [
+              ...new Set([...sub.subscribers.filter((s) => s !== before), m.to]),
+            ]
           delete sub.script!.secrets
           sub.name = m.name
           if (m.schedule) sub.schedule = m.schedule
           else delete sub.schedule
-          if (sub.agent === previous?.agent) {
+          if (!sub.overrides.agent) {
             if (m.agent) sub.agent = m.agent
             else delete sub.agent
           }
-          if (sub.prompt === previous?.prompt) {
+          if (!sub.overrides.prompt) {
             if (m.prompt) sub.prompt = m.prompt
             else delete sub.prompt
           }
+          delete sub.manifestPrompt
+          if (m.prompt) sub.manifestPrompt = m.prompt
           delete sub.script!.timeout
           Object.assign(sub.script!, {
             ask: m.ask,
@@ -660,7 +671,8 @@ export function supervisor(
   async function launchRun(id: string, previousPid?: number) {
     if (reloadStableProcessState.closing) throw new Error('Automation supervisor is closing')
     const sub = await snapshot(id)
-    if (!sub.enabled || sub.script!.state !== 'running') return
+    if (!sub.enabled || sub.retiredTo || sub.transferPending || sub.script!.state !== 'running')
+      return
     const current = runs.get(id)
     const replayAlreadyLaunchedProcess =
       current?.active && current.child.pid === sub.script!.pid && current.child.pid !== previousPid
@@ -848,7 +860,13 @@ export function supervisor(
       const sub = Object.values((await tx.doc(Automations)).automations).find(
         (a) => a.script?.conversationId === conversationId,
       )
-      if (!sub?.enabled || !['writing', 'investigating'].includes(sub.script!.state)) return
+      if (
+        !sub?.enabled ||
+        sub.retiredTo ||
+        sub.transferPending ||
+        !['writing', 'investigating'].includes(sub.script!.state)
+      )
+        return
       if ((await tx.doc(InboxDoc, conversationId)).items.length) return
       for (const live of ['pending', 'running'] as const) {
         let cursor: Cursor | undefined
@@ -893,6 +911,8 @@ export function supervisor(
           const sub = (await tx.doc(Automations)).automations[task.input.id]
           if (
             !sub?.enabled ||
+            sub.retiredTo ||
+            sub.transferPending ||
             sub.script?.state !== 'running' ||
             sub.script.check ||
             runs.get(sub.id)?.active
@@ -903,7 +923,13 @@ export function supervisor(
         }, ctx),
       launch: async (task, runtime, ctx) => {
         const sub = (await runtime.snapshot(Automations, ctx))?.automations[task.input.id]
-        if (sub?.enabled && sub.script?.check === task.id && sub.script.state === 'running') {
+        if (
+          sub?.enabled &&
+          !sub.retiredTo &&
+          !sub.transferPending &&
+          sub.script?.check === task.id &&
+          sub.script.state === 'running'
+        ) {
           await apply({ id: sub.id, action: 'resume' }).catch((error: unknown) => {
             host.notice(`Automation ${sub.id}: ${String(error)}`)
           })
@@ -963,7 +989,13 @@ export function supervisor(
       .harness()
       .snapshot(Automations, BACKGROUND_CONTEXT)
     for (const sub of Object.values(restartStateAfterDiscovery?.automations ?? {})) {
-      if (sub.script?.state !== 'running' || !sub.enabled || (sub.schedule && !sub.script.check))
+      if (
+        sub.script?.state !== 'running' ||
+        !sub.enabled ||
+        sub.retiredTo ||
+        sub.transferPending ||
+        (sub.schedule && !sub.script.check)
+      )
         continue
       try {
         if (sub.script.check) {

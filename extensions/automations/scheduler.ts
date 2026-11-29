@@ -267,7 +267,8 @@ export function scheduler(
       'legacy-check': (task, runtime, context) =>
         runtime.commit(async (tx) => {
           const a = (await tx.doc(Automations)).automations[task.input.id]
-          if (!a?.enabled || a.scheduler !== task.id) return retiredSchedulerOnly
+          if (!a?.enabled || a.retiredTo || a.transferPending || a.scheduler !== task.id)
+            return retiredSchedulerOnly
           delete a.nextAt
           if (!a.schedule || a.schedule.kind === 'at' || a.script?.once) {
             a.enabled = false
@@ -285,7 +286,8 @@ export function scheduler(
       plan: (task, runtime, context) =>
         runtime.commit(async (tx) => {
           const a = (await tx.doc(Automations)).automations[task.input.id]
-          if (!a?.enabled || a.scheduler !== task.id) return retiredSchedulerOnly
+          if (!a?.enabled || a.retiredTo || a.transferPending || a.scheduler !== task.id)
+            return retiredSchedulerOnly
           const planFromNow = () =>
             nextAt(
               a.schedule!,
@@ -305,7 +307,8 @@ export function scheduler(
       fire: (task, runtime, context) =>
         runtime.commit(async function atomicFireRunCheckpoint(tx) {
           const a = (await tx.doc(Automations)).automations[task.input.id]
-          if (!a?.enabled || a.scheduler !== task.id) return retiredSchedulerOnly
+          if (!a?.enabled || a.retiredTo || a.transferPending || a.scheduler !== task.id)
+            return retiredSchedulerOnly
           if (a.script) await check(tx, a)
           else await fire(tx, a, runtime.now())
           delete a.nextAt

@@ -277,6 +277,10 @@ function backend(host: ExtensionHost) {
     if (!id.startsWith('A')) await discover()
     const sub = await snapshot(id)
     const prepared: Prepared = {}
+    if (sub.transferPending && !['log', 'pause', 'delete'].includes(args.action))
+      throw new Error(`Automation ${id} has an unfinished chapter transfer`)
+    if (sub.retiredTo && !['log', 'pause', 'delete'].includes(args.action))
+      throw new Error(`Automation ${id} was retired to chapter ${sub.retiredTo}`)
     if (
       args.action === 'update' &&
       sub.scope === 'project' &&
@@ -356,6 +360,10 @@ function backend(host: ExtensionHost) {
         const sub = state.automations[prepared.slug]
         if (!sub)
           throw new Error(`Automation ${prepared.slug} was not discovered; check its manifest`)
+        if (sub.transferPending || sub.retiredTo)
+          throw new Error(
+            `Automation ${sub.id} is held by an unfinished or retired chapter transfer`,
+          )
         const m = prepared.manifest!
         const matchesThisCreatesManifest =
           sub.name === m.name &&
@@ -375,6 +383,12 @@ function backend(host: ExtensionHost) {
             ...(prepared.subscribers ?? (args.prompt || !caller ? [] : [caller])),
           ]),
         ]
+        sub.overrides = {
+          ...sub.overrides,
+          ...(args.agent !== undefined ? { agent: true } : {}),
+          ...(args.prompt !== undefined ? { prompt: true } : {}),
+          ...(args.subscribers !== undefined ? { subscribers: true } : {}),
+        }
         Object.assign(sub, runProfile, {
           enabled: true,
           updatedAt: Date.now(),
@@ -423,6 +437,10 @@ function backend(host: ExtensionHost) {
     if (!sub) throw new Error(`Unknown automation: ${id}`)
     if (args.action === 'log') return { result: { text: await tail(id, args.lines) } }
     sub.updatedAt = Date.now()
+    if (sub.scope === 'project' && ['subscribe', 'unsubscribe'].includes(args.action)) {
+      sub.overrides ??= {}
+      sub.overrides.subscribers = true
+    }
     if (args.action === 'subscribe')
       sub.subscribers = [...new Set([...sub.subscribers, prepared.subscriber!])]
     else if (args.action === 'unsubscribe') {
@@ -647,6 +665,10 @@ function backend(host: ExtensionHost) {
     }
     const a = state.automations[id]
     if (!a) throw new Error(`Unknown automation: ${id}`)
+    if (a.transferPending && !['log', 'pause', 'delete', 'runs'].includes(args.action))
+      throw new Error(`Automation ${id} has an unfinished chapter transfer`)
+    if (a.retiredTo && !['log', 'pause', 'delete', 'runs'].includes(args.action))
+      throw new Error(`Automation ${id} was retired to chapter ${a.retiredTo}`)
     if (args.action === 'runs') return { result: a.runs }
     if (args.action === 'run' && !a.script)
       return { result: await schedule.fire(tx, a, Date.now()) }
@@ -680,6 +702,12 @@ function backend(host: ExtensionHost) {
     }
     let effect: Effect | undefined
     if (args.action === 'create' || args.action === 'update') {
+      if (a.scope === 'project') {
+        a.overrides ??= {}
+        if (args.agent !== undefined) a.overrides.agent = true
+        if (args.prompt !== undefined) a.overrides.prompt = true
+        if (args.subscribers !== undefined) a.overrides.subscribers = true
+      }
       if (args.name !== undefined) a.name = required(args.name, 'name')
       if (args.prompt !== undefined) {
         if (args.prompt) a.prompt = required(args.prompt, 'prompt')
@@ -944,10 +972,16 @@ export default function automations(host: ExtensionHost) {
         })
     },
     adoptScript: async (transfer, key) => {
-      if (transfer.error) throw new Error(transfer.error)
       const state = await host.harness().snapshot(Automations, BACKGROUND_CONTEXT)
+      const receipt = Object.values(state?.automations ?? {}).find((a) => a.key === key)
+      if (receipt) return json(receipt)
+      if (!('state' in transfer) || !('id' in transfer.automation)) {
+        throw new Error(`Legacy script transfer ${key} is held: no prior adoption receipt`)
+      }
+      if (transfer.error) throw new Error(transfer.error)
       const existing = Object.values(state?.automations ?? {}).find((a) => a.transferKey === key)
       let adopted = existing
+      if (adopted?.transferPending || adopted?.retiredTo) return json(adopted)
       if (!adopted) {
         const source = transfer.automation
         if (source.scope === 'project') {

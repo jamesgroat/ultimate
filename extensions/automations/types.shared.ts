@@ -26,6 +26,12 @@ export type Automation = {
   id: string
   scope?: 'project'
   manifest?: Manifest
+  manifestPrompt?: string
+  overrides?: { agent?: boolean; prompt?: boolean; subscribers?: boolean }
+  retiredTo?: string
+  retirementError?: string
+  retirementStop?: { pid?: number; scheduler?: TaskId }
+  transferPending?: boolean
   transferKey?: string
   transferReady?: boolean
   key?: CreateIdempotencyKey

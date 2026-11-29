@@ -37,7 +37,7 @@ afterEach(async () => {
   for (const host of hosts.splice(0)) await host.close()
   vi.useRealTimers()
 })
-async function fixture() {
+async function fixture(trusted = false) {
   const provided = new Map<string, unknown>()
   const root = await temp('ultimate-automations-')
   const userHome = await temp()
@@ -107,7 +107,7 @@ async function fixture() {
     ...eventHost(() => opened.harness, 'automations'),
     onOpen: () => {},
     onClose: () => {},
-    projectSetup: async () => ({ decision: false }),
+    projectSetup: async () => ({ decision: trusted }),
     harness: () => opened.harness,
     metadata: Metadata,
     extensions: () => [{ name: 'subagents', enabled }],
@@ -115,6 +115,7 @@ async function fixture() {
   }
   provided.set('subagents', {
     createChild: (tx, options) => createChild(host, tx, options),
+    standing: async () => opened.root.id,
   } satisfies Partial<SubagentsService>)
   provided.set('messages', {
     answerText: async (tx: Tx, _id: ConversationId, entry: EntryId) => {
@@ -181,6 +182,198 @@ async function fixture() {
     },
   }
 }
+
+it.each(['retiredTo', 'transferPending'] as const)(
+  'reopens old %s receipts without adoption, copy or activation',
+  async (flag) => {
+    const f = await fixture()
+    const Old = defineDoc<{ next: number; automations: Record<string, JsonObject> }>({
+      kind: 'ultimate.automations',
+      version: 3,
+      scope: 'session',
+      checkpointWhen: () => false,
+      initial: () => ({ next: 1, automations: {} }),
+    })
+    const key = 'old-chapter:A7'
+    await f.opened.harness.commit(async (tx) => {
+      const ledger = await tx.doc(Old)
+      ledger.next = 2
+      ledger.automations.A1 = {
+        id: 'A1',
+        key,
+        name: 'Old import',
+        enabled: true,
+        createdAt: 1,
+        updatedAt: 1,
+        subscribers: ['@ultimate'],
+        runs: [],
+        fires: 0,
+        [flag]: flag === 'retiredTo' ? 'next-chapter' : true,
+        retirementError: 'Unfinished stop',
+        retirementStop: { pid: 123 },
+        script: { ask: 'Watch', once: false, conversationId: f.opened.root.id, state: 'running' },
+      }
+    }, context)
+    await f.reopen()
+    const service = f.provided.get('automations') as import('../api.ts').AutomationsService
+    const transfer = {
+      id: 'A7',
+      name: 'Old import',
+      source: '/missing-source/run',
+      subscribers: ['@ultimate'],
+      automation: { name: 'Old import', script: { ask: 'Watch', once: false } },
+    }
+    const before = (await f.records())[0]
+    const envelope = JSON.stringify(transfer)
+    expect(await service.adoptScript(transfer, key)).toEqual(before)
+    expect(await service.adoptScript(transfer, key)).toEqual(before)
+    expect(
+      await service.adoptScript(
+        { automation: before, source: transfer.source, state: '/missing-source/state' },
+        key,
+      ),
+    ).toEqual(before)
+    expect(JSON.stringify(transfer)).toBe(envelope)
+    expect(await f.records()).toEqual([before])
+    await expect(service.adoptScript(transfer, 'unreceipted')).rejects.toThrow(
+      'held: no prior adoption receipt',
+    )
+    for (const action of ['resume', 'run', 'update'] as const)
+      await expect(f.action(action, { id: 'A1', name: 'Changed' })).rejects.toThrow(
+        flag === 'retiredTo' ? 'retired to chapter' : 'unfinished chapter transfer',
+      )
+    expect(await f.records()).toEqual([before])
+    await f.action('pause', { id: 'A1' })
+    expect((await f.records())[0]).toMatchObject({
+      [flag]: before[flag],
+      retirementError: 'Unfinished stop',
+      retirementStop: { pid: 123 },
+    })
+  },
+)
+
+it.each([false, true])(
+  'preserves old promptFile baselines and explicit overrides (override=%s)',
+  async (override) => {
+    const f = await fixture(true)
+    const dir = join(f.prepared.projectRoot, '.ultimate/automations/legacy-watch')
+    await mkdir(dir, { recursive: true })
+    const manifest = {
+      name: 'Watch',
+      ask: 'Watch',
+      once: false,
+      to: '@ultimate',
+      agent: 'writer',
+      promptFile: 'prompt.txt',
+    }
+    const Old = defineDoc<{ next: number; automations: Record<string, JsonObject> }>({
+      kind: 'ultimate.automations',
+      version: 3,
+      scope: 'session',
+      checkpointWhen: () => false,
+      initial: () => ({ next: 1, automations: {} }),
+    })
+    await f.opened.harness.commit(async (tx) => {
+      ;(await tx.doc(Old)).automations['legacy-watch'] = {
+        id: 'legacy-watch',
+        scope: 'project',
+        manifest,
+        manifestPrompt: 'Old prompt',
+        overrides: override ? { prompt: true, agent: true, subscribers: true } : {},
+        prompt: 'Old prompt',
+        agent: 'writer',
+        name: 'Watch',
+        enabled: false,
+        createdAt: 1,
+        updatedAt: 1,
+        subscribers: ['@ultimate'],
+        runs: [],
+        fires: 0,
+        script: {
+          ask: 'Watch',
+          once: false,
+          to: '@ultimate',
+          conversationId: f.opened.root.id,
+          state: 'stopped',
+        },
+      }
+    }, context)
+    await writeFile(join(dir, 'automation.json'), JSON.stringify({ ...manifest, agent: 'watcher' }))
+    await writeFile(join(dir, 'prompt.txt'), 'New prompt')
+    await f.reopen()
+    await f.action('list')
+    expect((await f.records())[0]).toMatchObject({
+      prompt: override ? 'Old prompt' : 'New prompt',
+      agent: override ? 'writer' : 'watcher',
+      manifestPrompt: 'New prompt',
+      enabled: false,
+    })
+  },
+)
+
+it.each(['retiredTo', 'transferPending'] as const)(
+  'holds enabled durable schedulers marked %s without firing',
+  async (flag) => {
+    const f = await fixture()
+    const a = (await f.action('create', {
+      name: 'Scheduled',
+      schedule: 'every 2s',
+      prompt: 'Must not fire',
+    })) as Automation
+    await f.opened.harness.commit(async (tx) => {
+      const saved = (await tx.doc(Automations)).automations[a.id]
+      if (flag === 'retiredTo') saved.retiredTo = 'next-chapter'
+      else saved.transferPending = true
+    }, context)
+    await f.reopen()
+    await vi.advanceTimersByTimeAsync(6000)
+    const saved = (await f.records())[0]
+    expect(saved.enabled).toBe(true)
+    expect(saved.fires).toBe(0)
+    expect(saved.runs).toEqual([])
+    expect(saved[flag]).toBe(flag === 'retiredTo' ? 'next-chapter' : true)
+    await expect(f.action('resume', { id: a.id })).rejects.toThrow(/retired|unfinished/)
+  },
+)
+
+it('preserves explicit project overrides equal to old defaults across discovery', async () => {
+  const f = await fixture(true)
+  const dir = join(f.prepared.projectRoot, '.ultimate/automations/legacy-watch')
+  await mkdir(dir, { recursive: true })
+  const manifest = {
+    name: 'Watch',
+    ask: 'Watch',
+    once: false,
+    to: '@ultimate',
+    agent: 'writer',
+    promptFile: 'prompt.txt',
+  }
+  await writeFile(join(dir, 'automation.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'prompt.txt'), 'Old prompt')
+  await f.action('list')
+  const discovered = (await f.records())[0]
+  expect(discovered?.id).toBe('legacy-watch')
+  await f.action('update', {
+    id: discovered.id,
+    prompt: 'Old prompt',
+    agent: 'writer',
+    subscribers: ['@ultimate'],
+  })
+  await writeFile(
+    join(dir, 'automation.json'),
+    JSON.stringify({ ...manifest, to: undefined, agent: 'watcher', subscribers: ['@watcher'] }),
+  )
+  await writeFile(join(dir, 'prompt.txt'), 'New prompt')
+  await f.reopen()
+  await f.action('list')
+  expect((await f.records())[0]).toMatchObject({
+    prompt: 'Old prompt',
+    agent: 'writer',
+    subscribers: ['@ultimate'],
+    manifestPrompt: 'New prompt',
+    overrides: { prompt: true, agent: true, subscribers: true },
+  })
+})
 
 it('fires every 2s into distinct answered conversations and supports pause, resume, run and delete', async () => {
   const f = await fixture()
