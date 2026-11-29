@@ -27,6 +27,7 @@ const agent = createAgent()
 
 it("the playback bar's speed opens read aloud's own voice and speed settings", async () => {
   speech.setKeyed(true)
+  speech.setVoice('openai')
   const view = renderSolid(() => (
     <>
       <PlaybackBar name="Composer" status="Reading" toggle={() => undefined} />

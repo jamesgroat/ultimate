@@ -88,6 +88,7 @@ import {
   speech,
   SpeechOptions,
 } from '../read-aloud/ui.solid.tsx'
+import { SpeechStatusAction } from '../read-aloud/refs.ts'
 import { PinnedQuestion } from './pinned.solid.tsx'
 import {
   inboxChat,
@@ -635,6 +636,17 @@ export function SideChatPanel() {
 export function SideChatOverlay() {
   const source = useSideSource(() => inboxChat()?.source)
   const session = useSideSession(source)
+  const speechStatus = useAction(SpeechStatusAction, null, { conversation: ROOT })
+  useEvent('secrets:changed', () => void speechStatus.refetch())
+  createEffect(
+    () => speechStatus.data(),
+    (known) => {
+      if (known) {
+        speech.setKeyed(known.openai)
+        speech.setLocal(known.local)
+      }
+    },
+  )
   const sessions = useDocOf(() => ROOT, SideChatSessionDoc)
   const forkable = useForkable(source)
   const viewport = useViewport()
@@ -671,12 +683,6 @@ export function SideChatOverlay() {
         composeIn(undefined)
       setSideChatSource(from)
       composeIn(fork)
-    },
-  )
-  createEffect(
-    () => status.data()?.transcribes,
-    (known) => {
-      if (known !== undefined) speech.setKeyed(known)
     },
   )
   type Region = { panel: string | null; open: boolean }
