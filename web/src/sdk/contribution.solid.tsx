@@ -252,7 +252,26 @@ export function useAllProvided<Input, Value>(
   input: Accessor<Input>,
   failures?: HTMLElement,
 ): Accessor<readonly Value[]> {
-  return readProviders(point, input, (_, value) => value, failures)
+  return useAllProvidedStatus(point, input, failures).values
+}
+
+/** Read every provider's values and whether any failed; failures still render into the inline error host. */
+export function useAllProvidedStatus<Input, Value>(
+  point: Point<Input, Value>,
+  input: Accessor<Input>,
+  failures?: HTMLElement,
+): { values: Accessor<readonly Value[]>; failed: Accessor<boolean> } {
+  const extensions = useExtensions()
+  const providers = createMemo(() => provisionsOf(extensions(), point.point), {
+    equals: sameProviders,
+  })
+  const values = mapArray(providers, (provider) =>
+    providerValue(provider, input as Accessor<unknown>, failures),
+  )
+  const outcomes = createMemo(() => values().map((value) => value()))
+  const hasFailure = createMemo(() => outcomes().some((value) => value === failed))
+  const provided = createMemo(() => outcomes().filter((value) => value !== failed) as Value[])
+  return { values: provided, failed: hasFailure }
 }
 
 export function useProvided<Input, Value>(

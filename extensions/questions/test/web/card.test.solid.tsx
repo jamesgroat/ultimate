@@ -59,7 +59,9 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
 import { registry, store, uiState } from '../../../../web/src/sdk/client.ts'
 import { FileUpload, provide } from '../../../../web/src/sdk/solid.ts'
 import { installShortcuts } from '../../../../web/src/app/keyboard.ts'
-import { MessageQuestions } from '../../card.solid.tsx'
+import { forgetSettled } from '../../open.web.ts'
+import type { MessageQuestionsTransport } from '../../ui.solid.tsx'
+import { useForgetQuestionCards, MessageQuestions } from '../../card.solid.tsx'
 
 const agent = createAgent()
 const message: Message = {
@@ -399,6 +401,54 @@ it('lets an agent choose, undo a send, send again, and dismiss another card', as
     },
     { name: 'dismiss', args: { messageId: 6 }, source: 'agent' },
   ])
+})
+
+it('isolates equal remote and local IDs and routes confirmed answers and dismissal only to the peer', async () => {
+  const identity = 'inbox:["peer/project",5]'
+  const picks = { drafts: {}, note: '', current: 0, text: '' }
+  uiState.receive({ [CARDS_KEY]: { [identity]: picks, 'message:5': picks } })
+  const peer: MessageQuestionsTransport = {
+    answer: vi.fn<MessageQuestionsTransport['answer']>(async () => ({ id: 1 })),
+    dismiss: vi.fn<MessageQuestionsTransport['dismiss']>(async () => ({ id: 2 })),
+  }
+  let forget!: ReturnType<typeof useForgetQuestionCards>
+  renderSolid(() => {
+    forget = useForgetQuestionCards()
+    return (
+      <>
+        <MessageQuestions message={message} keys={false} identity={identity} transport={peer} />
+        <MessageQuestions
+          message={message}
+          keys={false}
+          identity={'inbox:["other/project",5]'}
+          transport={peer}
+        />
+        <MessageQuestions message={message} keys={false} withActions={false} />
+      </>
+    )
+  })
+  await vi.advanceTimersByTimeAsync(10)
+  await expectDistinctAgentNames(agent)
+  const localDraft = structuredClone(
+    (uiState.get(CARDS_KEY) as Record<string, unknown>)['message:5'],
+  )
+  await press(`Option 2 · Status line · question 1 · message ${identity}`)
+  await press(`Send 1 of 2: answer to message ${identity}`)
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(peer.answer).toHaveBeenCalledWith(
+    { messageId: 5, answers: [{ question: 'Where should it sit?', answer: 'Status line' }] },
+    { keepalive: true },
+  )
+  await press('Dismiss message inbox:["other/project",5]')
+  expect(peer.dismiss).toHaveBeenCalledWith({ messageId: 5 })
+  expect(harness.actions).toEqual([])
+  expect(forgetSettled({ [identity]: picks, 'message:5': picks }, [])).toEqual({
+    [identity]: picks,
+  })
+  forget((key) => key === identity)
+  flush()
+  expect(Object.keys(uiState.get(CARDS_KEY) as object)).not.toContain(identity)
+  expect((uiState.get(CARDS_KEY) as Record<string, unknown>)['message:5']).toEqual(localDraft)
 })
 
 it('holds Send while a note’s file uploads, then sends it to the asker as an attachment line', async () => {

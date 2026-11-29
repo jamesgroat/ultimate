@@ -4,6 +4,13 @@ boundary (`extensions/messages/questions.ts`) and stores them on the message, an
 declared. No model reads the text, and nothing is extracted. Plain final answers never ask: the agents' instructions put
 every decision in an `ask`.
 
+`MessageQuestions` also supports remote cards: supply a namespaced `identity` for draft and control names,
+`transport.answer` and `transport.dismiss` for the source instance, and `origin` for source-scoped option previews.
+Remote cards never invoke local card-action providers. `useForgetQuestionCards()` removes only identities the caller
+confirms settled; the local sweep only clears `message:` identities. Without overrides local behavior is unchanged.
+Source-scoped Markdown resolves links/images against the source, omits raw HTML and loopback resources, and never
+runs local link, inline-code or code-block renderers on another instance's content.
+
 ```ts
 type Question = {
   text: string
