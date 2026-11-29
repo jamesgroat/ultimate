@@ -266,14 +266,13 @@ export function scheduler(
           const a = (await tx.doc(Automations)).automations[task.input.id]
           if (!a?.enabled || a.scheduler !== task.id) return retiredSchedulerOnly
           delete a.nextAt
-          if (!a.schedule || a.schedule.kind === 'at') {
+          if (!a.schedule || a.schedule.kind === 'at' || a.script?.once) {
             a.enabled = false
             delete a.scheduler
             if (a.script) {
               a.script.state = 'stopped'
-              a.script.error = a.schedule
-                ? 'Legacy one-shot check settled without replay; owner review required before resuming.'
-                : 'Legacy check has no schedule; owner review required before resuming.'
+              a.script.error =
+                'legacy check settled without replay after core upgrade; resume to continue'
             }
             return retiredSchedulerOnly
           }
