@@ -49,8 +49,9 @@ async function ultimate(userHome: string, ultimateRoot: string, name: string) {
     const last = transcript.messages.findLast((message) => message.role !== 'system')!
     const text = textOf(last.content)
     seen.push(text)
-    if (last.role === 'user' && text.startsWith('TELL '))
-      return fauxAssistantMessage([fauxToolCall('codemode', { code: text.slice(5) })], {
+    const command = text.startsWith('Message from') ? text.split('\n')[1] : text
+    if (last.role === 'user' && command.startsWith('TELL '))
+      return fauxAssistantMessage([fauxToolCall('codemode', { code: command.slice(5) })], {
         stopReason: 'toolUse',
       })
     const request = /Agent request (\d+)/.exec(text)
@@ -77,6 +78,70 @@ async function ultimate(userHome: string, ultimateRoot: string, name: string) {
     (await server.harness.snapshot(Messages, ROOT_CONVERSATION_ID, context))?.messages ?? []
   return { server, agent, seen, log }
 }
+
+it('keeps a branch request open until explicit reply and never routes a user final down after one-way progress', async () => {
+  const userHome = await temp('ultimate-branch-request-')
+  homes.push(userHome)
+  const ultimateRoot = await sourceCopy(userHome)
+  const a = await ultimate(userHome, ultimateRoot, 'branch-runtime')
+  const standing = (await a.server.harness.conversation(a.agent, context))!
+  const prompt = `TELL return await tools.message({ to: '#${a.agent}', text: 'FINALONLY branch request' })`
+  await (
+    await standing.submit(
+      {
+        type: 'input',
+        content: `TELL return await tools.branch({ prompt: ${JSON.stringify(prompt)}, isolated: false })`,
+      },
+      context,
+    )
+  ).wait(context)
+  await until(async () =>
+    (await a.log()).some(
+      (m) => m.to === a.agent && m.reply && m.text === 'FINALONLY branch request',
+    ),
+  )
+  await a.server.harness.waitForIdle(context)
+  const request = (await a.log()).find(
+    (m) => m.to === a.agent && m.text === 'FINALONLY branch request',
+  )!
+  const branch = (await a.server.harness.conversation(request.from as ConversationId, context))!
+  expect(request.state).toBe('delivered')
+  expect((await a.log()).filter((m) => m.re === request.id)).toHaveLength(0)
+  await (
+    await standing.submit(
+      {
+        type: 'input',
+        content: `TELL return await tools.request({ id: ${request.id}, action: 'reply', text: 'Explicit branch result' })`,
+      },
+      context,
+    )
+  ).wait(context)
+  await until(async () =>
+    (await a.log()).some((m) => m.re === request.id && m.text === 'Explicit branch result'),
+  )
+  await a.server.harness.waitForIdle(context)
+  expect((await a.log()).find((m) => m.id === request.id)!.state).toBe('answered')
+  await (
+    await branch.submit(
+      {
+        type: 'input',
+        content: `TELL return await tools.message({ to: '#${a.agent}', text: 'Progress only', reply: false })`,
+      },
+      context,
+    )
+  ).wait(context)
+  await a.server.harness.waitForIdle(context)
+  const before = (await branch.context(context)).entries.filter(
+    (entry) => entry.kind === 'pi.assistant',
+  ).length
+  await (
+    await standing.submit({ type: 'input', content: 'Unrelated user question' }, context)
+  ).wait(context)
+  await a.server.harness.waitForIdle(context)
+  expect(
+    (await branch.context(context)).entries.filter((entry) => entry.kind === 'pi.assistant'),
+  ).toHaveLength(before)
+})
 
 it('keeps a runtime request open through final prose and one-way progress until explicit reply', async () => {
   const userHome = await temp('ultimate-request-')
