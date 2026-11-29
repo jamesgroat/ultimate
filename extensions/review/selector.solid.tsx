@@ -17,6 +17,7 @@ import type { ReviewRange } from './refs.ts'
 
 type SelectorProps = {
   spec: string
+  source?: string
   title?: string
   conversation?: ConversationId
   onChange: (spec: string) => void
@@ -32,7 +33,7 @@ export function Selector(props: SelectorProps) {
         class="flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-border/70 px-2 font-mono text-[12px] hover:bg-accent/60"
         title="Choose what to review"
       >
-        <span class="shrink-0 text-foreground/90">{shortSpec(props.spec)}</span>
+        <span class="min-w-0 truncate text-foreground/90">{shortSpec(props.spec)}</span>
         {props.title && props.title !== props.spec && (
           <span class="min-w-0 truncate font-sans text-[12.5px] text-muted-foreground max-md:hidden">
             {props.title}
@@ -44,6 +45,7 @@ export function Selector(props: SelectorProps) {
         <Show when={open()}>
           <Ranges
             conversation={props.conversation}
+            source={props.source}
             onChange={(next) => {
               setOpen(false)
               setQuery('')
@@ -62,9 +64,18 @@ export function Selector(props: SelectorProps) {
 function Ranges(
   props: Omit<SelectorProps, 'title'> & { query: string; setQuery: (query: string) => void },
 ) {
-  const ranges = useAction(RangesAction, () => ({ conversation: props.conversation }), {
-    conversation: ROOT,
-  })
+  const ranges = useAction(
+    RangesAction,
+    {
+      get conversation() {
+        return props.source === undefined ? props.conversation : undefined
+      },
+      get source() {
+        return props.source
+      },
+    },
+    { conversation: ROOT },
+  )
   const [highlight, setHighlight] = createSignal<string>()
   const custom = () => props.query.trim()
   const shown = createMemo(() => {

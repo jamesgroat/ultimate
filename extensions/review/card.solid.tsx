@@ -28,7 +28,8 @@ export function ReviewCard(props: SolidEntryProps) {
 function SentReview(props: { id: number; review: ReviewComments }) {
   const title = () => (
     <>
-      Review · {commentCount(props.review.comments.length)} on{' '}
+      {props.review.sourceLabel ? `${props.review.sourceLabel} · ` : ''}Review ·{' '}
+      {commentCount(props.review.comments.length)} on{' '}
       <span class="text-foreground/85">{shortSpec(props.review.spec)}</span>
     </>
   )
@@ -66,6 +67,7 @@ function SentReview(props: { id: number; review: ReviewComments }) {
                   index={index() + 1}
                   review={props.id}
                   spec={props.review.spec}
+                  source={props.review.source}
                 />
               )}
             </For>
@@ -76,7 +78,13 @@ function SentReview(props: { id: number; review: ReviewComments }) {
   )
 }
 
-function Comment(props: { comment: ReviewComment; index: number; review: number; spec: string }) {
+function Comment(props: {
+  comment: ReviewComment
+  index: number
+  review: number
+  spec: string
+  source?: string
+}) {
   const path = () => location(props.comment)
   return (
     <li class="space-y-1.5 px-3 py-2.5">
@@ -87,6 +95,7 @@ function Comment(props: { comment: ReviewComment; index: number; review: number;
         onClick={() =>
           events.emit('review:open', {
             spec: props.spec,
+            source: props.source,
             at: { file: props.comment.file, line: props.comment.start, side: props.comment.side },
           })
         }
