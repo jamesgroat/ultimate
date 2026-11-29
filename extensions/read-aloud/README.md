@@ -35,8 +35,11 @@ selected audio element synchronously, before any server work, for phone playback
   `ext.read-aloud.voice`, `ext.read-aloud.openai-voice` and `ext.read-aloud.rate`. Read aloud owns their controls
   (`SpeechOptions`, `options.solid.tsx`): the playback bar's speed opens them in a small popover, and Side chat settings
   shows the same component. Explicit stored choices are preserved; OpenAI is never selected implicitly. With no stored
-  choice and unknown Kokoro configuration, playback and gesture unlock wait without using another engine; queued
-  speech resumes when configuration arrives. TTS configuration comes from read-aloud's status, not local transcription readiness.
+  choice and unknown Kokoro configuration, playback waits; gestures synchronously prime only the local audio element
+  with silence, preserving iOS's gesture window without rendering speech or unlocking System/OpenAI. Queued speech
+  resumes when configuration arrives. Explicit OpenAI stays on its fetched engine even when key availability is unknown
+  or absent; the server reports missing keys instead of substituting browser speech. TTS configuration comes from
+  read-aloud's status, not local transcription readiness.
 - **The button** sits in the hover action row of agent answers and message cards (`messageActions`), between Go back
   and Copy reference; user messages get none. While its message plays it turns into pause.
 - **The rewrite** keeps the full text: every sentence and point, in order. The summary model (`summaryModel`, see

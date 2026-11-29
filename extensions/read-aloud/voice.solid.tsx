@@ -44,10 +44,8 @@ export const speech = createRoot(() => {
   const localOn = () => voice() === 'local'
   const provider = (): 'openai' | 'gemini' | 'local' | undefined => {
     if (localOn()) return 'local'
-    const openaiReady = keyed() === true
-    const geminiReady = geminiKeyed() === true
-    if (voice() === 'gemini' && geminiReady) return 'gemini'
-    if (voice() === 'openai' && openaiReady) return 'openai'
+    if (voice() === 'gemini') return 'gemini'
+    if (voice() === 'openai') return 'openai'
     return undefined
   }
   const serverVoice = (): ServerVoice | 'local' | undefined => {
@@ -109,13 +107,10 @@ export const speech = createRoot(() => {
     addEventListener(
       type,
       () => {
-        if (voice() === null) return
-        if (localOn()) localVoice.unlock?.()
-        else {
-        openai.unlock?.()
-        gemini.unlock?.()
-        system.unlock?.()
-        }
+        if (voice() === null || localOn()) localVoice.unlock?.()
+        else if (voice() === 'openai') openai.unlock?.()
+        else if (voice() === 'gemini') gemini.unlock?.()
+        else system.unlock?.()
       },
       { capture: true },
     )
