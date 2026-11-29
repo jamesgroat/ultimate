@@ -191,26 +191,7 @@ export function previewEnv(
   },
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
-    ...Object.fromEntries(
-      Object.entries(parent).filter(
-        ([key]) =>
-          ![
-            'ULTIMATE_SUPERVISED',
-            'ULTIMATE_PUBLIC_URL',
-            'ULTIMATE_GENERATION',
-            'ULTIMATE_PREVIOUS_BUILD',
-            'ULTIMATE_HOME',
-            'ULTIMATE_USER_HOME',
-            'ULTIMATE_PORT',
-            'ULTIMATE_CLOUD_URL',
-            'ULTIMATE_CLOUD_TOKEN',
-            'ULTIMATE_CLOUD_MACHINE',
-            'ULTIMATE_MODEL',
-            'ULTIMATE_PREVIEW_BRANCH',
-            'ULTIMATE_PREVIEW_PARENT_ORIGINS',
-          ].includes(key),
-      ),
-    ),
+    ...Object.fromEntries(Object.entries(parent).filter(([key]) => !key.startsWith('ULTIMATE_'))),
     ULTIMATE_HOME: options.home,
     ULTIMATE_PROJECT: options.project,
     HOME: options.userHome,
