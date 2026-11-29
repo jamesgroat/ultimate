@@ -1,6 +1,6 @@
-import type { ConversationId, EntryId, TaskId, Tx } from '@earendil-works/pi-durable'
+import type { ConversationId, EntryId, TaskId, Tx, ToolTaskInput } from '@earendil-works/pi-durable'
 import type { Context } from '@earendil-works/chord/context'
-import { defineDoc, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
+import { defineDoc, ROOT_CONVERSATION_ID, ToolTask } from '@earendil-works/pi-durable'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { Standing } from '../subagents/api.ts'
 import { AskedCalls, Messages, MessageSent } from './api.ts'
@@ -23,6 +23,7 @@ import {
 } from './addresses.ts'
 import { delivery } from './delivery.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
+import { AskAnswers } from './answer.ts'
 
 const AtomicallyCommittedCallReceipts = defineDoc<{ ids: Record<string, number> }>({
   kind: 'board.sent-calls',
@@ -211,6 +212,23 @@ export async function send(
     })
     if (to === 'user' && message.reply && typeof from === 'number' && callId !== undefined)
       (await tx.doc(AskedCalls, from)).calls.push(callId)
+    if (
+      to === 'user' &&
+      message.reply &&
+      message.questions?.length &&
+      typeof from === 'number' &&
+      taskId !== undefined
+    ) {
+      let task = await tx.task(taskId)
+      while (task?.kind === ToolTask.definition.name && task.conversationId === from) {
+        const owner = task.input as ToolTaskInput
+        if (owner.kind === 'model') {
+          ;(await tx.doc(AskAnswers, from)).answers[owner.assistant] ??= message.text
+          break
+        }
+        task = await tx.task(owner.parent)
+      }
+    }
     if (watcherId !== undefined) {
       const asked = to === 'user' && message.reply && from !== watcherId && typeof from === 'number'
       const answered =
