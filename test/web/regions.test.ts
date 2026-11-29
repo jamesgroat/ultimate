@@ -20,7 +20,9 @@ vi.mock('../../web/src/sdk/client.ts', () => ({
 }))
 vi.stubGlobal('matchMedia', (query: string) => ({
   get matches() {
-    return width.current >= Number(/(\d+)px/.exec(query)![1])
+    return query === '(pointer: coarse)'
+      ? false
+      : width.current >= Number(/(\d+)px/.exec(query)![1])
   },
   addEventListener: () => {},
   removeEventListener: () => {},
