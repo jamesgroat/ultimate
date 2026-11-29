@@ -3,7 +3,7 @@ import { AgentDoc } from '@earendil-works/pi-durable'
 import type { ConversationId, EntryDraft, Tx } from '@earendil-works/pi-durable'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { configuredModel, familyDefault, hasLogin } from '../../lib/agents.ts'
-import { Family, Pin } from './api.ts'
+import { BeforeInput, Family, Pin } from './api.ts'
 import type { Fallback } from './refs.ts'
 import { FallbackEntry } from './entries.shared.ts'
 
@@ -91,11 +91,14 @@ export async function fallback(
   const requiresSubscriptionReplacement = providerDeclaresSubscriptionAuth(host, from.provider)
   const preservesSubscriptionBilling = (provider: string) =>
     !requiresSubscriptionReplacement || usesSubscriptionNotPerToken(host, provider)
+  const policy = host.want(BeforeInput)
+  const allowed = (ref: Ref) =>
+    preservesSubscriptionBilling(ref.provider) && (policy?.allowsFallback?.(ref) ?? true)
   const same = fresh.find(
     (model) =>
       model.id === from.modelId &&
       model.provider !== from.provider &&
-      preservesSubscriptionBilling(model.provider),
+      allowed({ provider: model.provider, modelId: model.id }),
   )
   const sameModelThenPinThenDefault: [Ref | undefined, Fallback['reason']][] = [
     [same && { provider: same.provider, modelId: same.id }, 'same'],
@@ -103,7 +106,7 @@ export async function fallback(
     [configuredModel(fresh, host.settings, await familyDefault(host)), 'default'],
   ]
   const eligibleReplacement = sameModelThenPinThenDefault.find(
-    ([ref]) => hasLogin(fresh, ref) && preservesSubscriptionBilling(ref!.provider),
+    ([ref]) => hasLogin(fresh, ref) && allowed(ref!),
   )
   const data: Fallback = eligibleReplacement
     ? { from: name(from), to: name(eligibleReplacement[0]!), reason: eligibleReplacement[1] }
