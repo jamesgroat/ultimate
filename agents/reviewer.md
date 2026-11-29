@@ -2,7 +2,7 @@
 name: reviewer
 description: Read-only review of a commit range with concrete findings; leads every reviewer-* definition when the project has a team.
 family: review
-tools: [read, bash, subagent]
+tools: [read, bash, subagent, request]
 skills: []
 ---
 

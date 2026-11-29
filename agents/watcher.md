@@ -2,7 +2,7 @@
 name: watcher
 description: Owns one script automation, writing and repairing its supervised background script.
 family: tiny
-tools: [read, write, edit, bash, automation]
+tools: [read, write, edit, bash, automation, request]
 skills: []
 ---
 

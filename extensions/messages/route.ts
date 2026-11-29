@@ -408,7 +408,18 @@ export function route(host: ExtensionHost) {
             for (const entry of entries) {
               const data: Partial<DeliveredMessage> | undefined =
                 MessageEntry.is(entry) || ReplyEntry.is(entry) ? entry.data : undefined
-              const asked = MessageEntry.is(entry) && data?.reply === true && data.from !== 'user'
+              const replied = log.messages.some(
+                (reply) =>
+                  reply.from === id &&
+                  reply.to === data?.from &&
+                  reply.re === data?.id &&
+                  reply.replyRun !== undefined,
+              )
+              const asked =
+                MessageEntry.is(entry) &&
+                data?.reply === true &&
+                data.from !== 'user' &&
+                (data.from !== by || !replied)
               if (asked && data?.from === by) return []
               if (!asked) everyInputReturnsToAnotherAsker = false
               if (data?.routed !== true) answersOnlyRoutedInputs = false

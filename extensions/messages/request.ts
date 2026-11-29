@@ -9,7 +9,7 @@ import {
 import { num, obj, opt, str } from '@earendil-works/pi-schema'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { safeToRerun } from '../../lib/replay.ts'
-import { isOpen, isOwed } from '../../lib/message-state.shared.ts'
+import { isOpen } from '../../lib/message-state.shared.ts'
 import { Messages } from './api.ts'
 import { requestRun, runInputs, Serving } from './addresses.ts'
 import { MessageEntry } from '../entries/api.ts'
@@ -69,7 +69,7 @@ export const requestTool = (host: ExtensionHost) =>
               ...(message.remote ? { remote: message.remote } : {}),
             },
             input.text,
-            { reply: true },
+            { reply: true, replyRun: state.run },
           )
           message.state = 'answered'
           delete (await tx.doc(Serving, ROOT_CONVERSATION_ID)).owners[message.id]
@@ -107,7 +107,7 @@ export function requestNudge(host: ExtensionHost) {
             m.from !== 'user' &&
             isOpen(m) &&
             !m.ownerSettled &&
-            (isOwed(m) || read.has(m.id)) &&
+            read.has(m.id) &&
             !state.acknowledged.includes(m.id),
         )
         if (open.length) state.nudged = true
