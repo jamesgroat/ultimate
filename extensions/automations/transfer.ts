@@ -11,6 +11,17 @@ export type ScriptTransfer = {
   error?: string
 }
 
+export type LegacyScriptTransfer = {
+  id: string
+  name: string
+  source: string
+  automation: Pick<Automation, 'name' | 'schedule' | 'prompt' | 'agent' | 'model' | 'thinking'> & {
+    script: Pick<NonNullable<Automation['script']>, 'ask' | 'once' | 'secrets' | 'timeout'>
+  }
+  subscribers: string[]
+  error?: string
+}
+
 async function exists(path: string) {
   try {
     await lstat(path)
