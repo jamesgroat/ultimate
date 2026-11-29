@@ -1,3 +1,4 @@
+import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
 import type { Tx } from '@earendil-works/pi-durable'
 import { expect, it } from 'vitest'
 import type { ExtensionHost } from '../../../server/extensions.ts'
@@ -34,13 +35,14 @@ it('applies input policy to same-id, pin and default login replacements', async 
             return false
           },
         }
+      return undefined
     },
   } as unknown as ExtensionHost
   const tx = {
     doc: async () => agent,
     scanEntries: async () => ({ items: [] }),
   } as unknown as Tx
-  const result = await fallback(host, tx, 1, loginChecks())
+  const result = await fallback(host, tx, ROOT_CONVERSATION_ID, loginChecks())
   expect(checked).toEqual(['same-provider', 'pin-provider', 'default-provider'])
   expect(agent.model).toEqual(from)
   expect(result?.entries[0].data).toEqual({ from: 'missing/same', reason: 'none' })
