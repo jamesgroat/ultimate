@@ -25,6 +25,7 @@ import type { SubagentsService } from '../api.ts'
 import { Metadata } from '../../../server/metadata.ts'
 import { Marks } from '../../conversations/api.ts'
 import { discoverAgents, parseDefinition, saveDefinition } from '../../../lib/agents.ts'
+import { Selection } from '../../models/api.ts'
 
 it('keeps an edit a turn applied while a standing call was waiting to commit', async () => {
   const { service, host, file, hold } = await fixture()
@@ -480,6 +481,23 @@ it('reconfigures a child from its current definition, keeping its chosen model',
   const agent = await conversation.agent(ctx)
   expect(agent.tools.map((tool) => tool.name)).toEqual(['read', 't'])
   expect(agent.model).toEqual({ provider: 'faux', modelId: 'faux-pinned' })
+})
+
+it('keeps a manually held model when a standing definition refresh names another', async () => {
+  const { service, host, file } = await fixture()
+  await writeFile(file, definition('Original', 'model: faux/faux-1\n'))
+  const id = await service.standing('x', ctx)
+  const agent = async () => (await host.harness.conversation(id, ctx))!.agent(ctx)
+  expect((await agent()).model).toEqual({ provider: 'faux', modelId: 'faux-1' })
+  const held = { provider: 'faux', modelId: 'faux-pinned' }
+  await host.harness.commit(async (tx) => {
+    await configure(tx, id, { model: held })
+    Object.assign(await tx.doc(Selection, id), { mode: 'manual', model: held, selectedAt: 1 })
+  }, ctx)
+  await writeFile(file, definition('Edited', 'model: faux/faux-1\n'))
+  expect(await service.standing('x', ctx)).toBe(id)
+  expect((await agent()).model).toEqual(held)
+  expect((await agent()).instructions).toContain('Edited')
 })
 
 it('keeps a standing agent’s tools while agent discovery has errors', async () => {
