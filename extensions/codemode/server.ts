@@ -423,6 +423,10 @@ export default function codemode(host: ExtensionHost) {
           .get(api.taskId)
           ?.push({ name: `ultimate.${helper.name}`, args: values, status })
       try {
+        if (helper.summary.startsWith('()') && values.length)
+          throw new Error(
+            `ultimate.${helper.name}() takes no arguments and reads only this instance. Call it without arguments; to inspect another instance, ask its Ultimate to run the helper there.`,
+          )
         const value = asJson(await helper.execute(values, api.conversationId, context)) ?? null
         record('ok')
         return value

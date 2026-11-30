@@ -195,7 +195,9 @@ declare const ultimate: {
 ```
 
 - `ultimate.system()`, `projects()`, `uiState()`, `extensions()`, `catalogue()`, `taskGraph()`, `models()` (no
-  credentials or provider headers), `agents()`.
+  credentials or provider headers), `agents()`. These and `apis()` take no arguments and read only this instance;
+  passing any argument is an error, not a request to inspect another project. Ask that instance's Ultimate to run
+  these helpers there.
 - `ultimate.apis()` lists every enabled extension with an `api.ts` or `refs.ts`, summarised by the first sentence of
   its opening doc comment; `ultimate.api(name)` returns both files under `// <name>/<file>: …` headers. List first,
   read the one you need. Services in them are not callable from codemode; act through `tools.action`.
