@@ -1,12 +1,13 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai/providers/faux'
-import type { ConversationId } from '@earendil-works/pi-durable'
+import { InboxDoc, LiveDoc, type ConversationId } from '@earendil-works/pi-durable'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { ToolExecutionApi } from '@earendil-works/pi-durable'
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import type { createBashTool } from '@earendil-works/pi-durable/tools'
 import codingTools from '../../server.ts'
+import { setAutomaticSummaries } from '../../../conversations/summary.ts'
 import { sweepEarlierProcesses } from '../../background.ts'
 import { BackgroundEndedEntry } from '../../refs.ts'
 import { context } from '../../../../server/harness.ts'
@@ -145,6 +146,93 @@ it('wakes an idle owner once to follow up on an opted-in command with its outcom
   expect(ended[0].data).toMatchObject({ exitCode: 3, tail: 'scored' })
   expect(JSON.stringify(ended[0].model)).toContain('exited with code 3')
 })
+
+it.each(['final', 'tools'] as const)(
+  'handles an opted-in completion during %s generation exactly once',
+  async (phase) => {
+    const server = await boot()
+    const id = await create(server)
+    await server.harness.commit((tx) => setAutomaticSummaries(tx, id, false), context)
+    const go = join(directory, 'go')
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const seen: boolean[] = []
+    server.host.faux!.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall('bash', {
+            command: `until [ -e '${go}' ]; do sleep 0.05; done; echo scored; exit 3`,
+            background: true,
+            continue: true,
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      ),
+      async (transcript) => {
+        seen.push(JSON.stringify(transcript.messages).includes('exited with code 3'))
+        entered.resolve()
+        await release.promise
+        return phase === 'final'
+          ? fauxAssistantMessage('Original final')
+          : fauxAssistantMessage([fauxToolCall('bash', { command: 'echo tool-finished' })], {
+              stopReason: 'toolUse',
+            })
+      },
+      (transcript) => {
+        seen.push(JSON.stringify(transcript.messages).includes('exited with code 3'))
+        return fauxAssistantMessage('Outcome handled')
+      },
+    ])
+    const handle = (await server.harness.conversation(id, context))!
+    const run = await handle.submit({ type: 'input', content: 'Start it' }, context)
+    try {
+      await entered.promise
+      await writeFile(go, '')
+      await until(async () =>
+        server.harness.commit(
+          async (tx) =>
+            (await tx.doc(InboxDoc, id)).items.some(
+              (item) => item.entry?.kind === BackgroundEndedEntry.kind,
+            ),
+          context,
+        ),
+      )
+      expect(
+        await server.harness.commit(async (tx) => !!(await tx.doc(LiveDoc, id)).run, context),
+      ).toBe(true)
+    } finally {
+      release.resolve()
+    }
+    await run.wait(context)
+    await until(async () =>
+      server.harness.commit(async (tx) => !(await tx.doc(LiveDoc, id)).run, context),
+    )
+    expect(seen).toEqual([false, true])
+    const entries = (await handle.context(context)).entries
+    expect(entries.filter((entry) => entry.kind === 'pi.assistant')).toHaveLength(3)
+    const ended = entries.filter((entry) => BackgroundEndedEntry.is(entry))
+    expect(ended).toHaveLength(1)
+    expect(ended[0].data).toMatchObject({ exitCode: 3, tail: 'scored' })
+    const requestId = `background-ended:${basename(ended[0].data.log, '.log')}`
+    const replay = await handle.submit(
+      { type: 'input', requestId, content: 'Duplicate outcome', whenBusy: 'steer' },
+      context,
+    )
+    const replayAgain = await handle.submit(
+      { type: 'input', requestId, content: 'Duplicate outcome', whenBusy: 'steer' },
+      context,
+    )
+    expect(replayAgain.id).toBe(replay.id)
+    await replay.wait(context)
+    expect(seen).toEqual([false, true])
+    expect(
+      (await handle.context(context)).entries.filter((entry) => BackgroundEndedEntry.is(entry)),
+    ).toHaveLength(1)
+    expect(
+      await server.harness.commit(async (tx) => (await tx.doc(InboxDoc, id)).items.length, context),
+    ).toBe(0)
+  },
+)
 
 it('concluding stops opted-in groups without waking their owner, and a resumed conversation keeps its new ones', async () => {
   const server = await boot()

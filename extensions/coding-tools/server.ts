@@ -9,8 +9,8 @@ import { bool, num, obj, opt, str } from '@earendil-works/pi-schema'
 import {
   defineDoc,
   defineExtension,
-  defineTool,
   LiveDoc,
+  defineTool,
   ROOT_CONVERSATION_ID,
   type ToolExecutionApi,
   type Tx,
@@ -383,11 +383,10 @@ export default function codingTools(
           data: { command, pgid, exitCode, signal, log, tail },
         }
         const requestId = `background-ended:${name}`
-        const live = await tx.doc(LiveDoc, conversation)
         await handle.admit(
           tx,
-          continueOnExit && !live.run
-            ? { type: 'input', requestId, content, entry, whenBusy: 'reject' }
+          continueOnExit
+            ? { type: 'input', requestId, content, entry, whenBusy: 'steer' }
             : {
                 type: 'write',
                 requestId,
@@ -479,7 +478,7 @@ export default function codingTools(
     continue: opt(
       bool({
         description:
-          'With background:true, wake this conversation when the command exits if it is idle and not concluded. Use for build/train/score steps that need follow-up. Busy conversations receive a note instead. Omit for servers and watchers.',
+          'With background:true, follow up when the command exits unless this conversation or an owner is concluded. Busy conversations receive steering input, releasing steer-aware waits (including explicitly interruptible bash). Non-interruptible commands keep running. Use for build/train/score steps that need follow-up. Omit for servers and watchers.',
       }),
     ),
   })
