@@ -40,6 +40,14 @@ it.each([false, true])('preservation diagnostics with inspection failure: %s', a
         (event) => event.data.level === 'info' && event.data.message.includes(path),
       )
     })
+    if (broken)
+      await until(() =>
+        server.system
+          .current()
+          .extensionDiagnostics.some((message) =>
+            message.includes(`Could not inspect unrecorded worktree ${path}:`),
+          ),
+      )
     expect(
       server.system
         .current()
