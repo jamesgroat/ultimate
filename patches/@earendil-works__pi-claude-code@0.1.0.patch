@@ -37,7 +37,36 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
    const plan = typeof payload.subscriptionType === "string" ? payload.subscriptionType : undefined;
    return {
      available: true,
-@@ -368,6 +371,9 @@ export async function discoverClaudeModels(
+@@ -355,6 +358,28 @@ export async function discoverClaudeModels(
+     windowsHide: true,
+     stdio: ["pipe", "pipe", "pipe"],
+   });
++  const reader = createInterface({ input: child.stdout!, crlfDelay: Infinity });
++  let failure: Error | undefined;
++  let exitCode: number | null = null;
++  const completed = new Promise<void>((resolve) => {
++    const failed = (error: Error) => {
++      failure ??= error;
++      reader.close();
++      resolve();
++    };
++    child.on("error", failed);
++    child.stdout?.on("error", failed);
++    reader.on("error", failed);
++    child.stderr?.on("error", failed);
++    child.once("close", (code) => {
++      exitCode = code;
++      child.removeListener("error", failed);
++      child.stdout?.removeListener("error", failed);
++      reader.removeListener("error", failed);
++      child.stderr?.removeListener("error", failed);
++      resolve();
++    });
++  });
+   let stderr = "";
+   child.stderr?.setEncoding("utf8");
+   child.stderr?.on("data", (chunk: string) => (stderr = (stderr + chunk).slice(-65_536)));
+@@ -368,6 +393,9 @@ export async function discoverClaudeModels(
    }, timeoutMs);
  
    const requestId = `pi-models-${Date.now()}`;
@@ -47,7 +76,24 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
    child.stdin?.write(
      `${JSON.stringify({ type: "control_request", request_id: requestId, request: { subtype: "initialize" } })}\n`,
    );
-@@ -412,6 +418,13 @@ export async function discoverClaudeModels(
+@@ -382,6 +410,5 @@ export async function discoverClaudeModels(
+   let models: DiscoveredClaudeModel[] | undefined;
+   try {
+-    const reader = createInterface({ input: child.stdout!, crlfDelay: Infinity });
+     for await (const line of reader) {
+       if (!line.trim()) continue;
+       let event: Record<string, unknown>;
+@@ -396,7 +423,8 @@ export async function discoverClaudeModels(
+       const response = envelope.response as Record<string, unknown> | undefined;
+       if (Array.isArray(response?.models)) models = response.models.filter(isDiscoveredModel);
+     }
+-    const exitCode = await childExit(child);
++    await completed;
++    if (failure) throw failure;
+     signal?.throwIfAborted();
+     if (timedOut) throw new Error("Claude Code model discovery timed out");
+     if (exitCode !== 0) throw new Error(`Claude Code model discovery failed${stderr ? `: ${stderr.trim().slice(-500)}` : ""}`);
+@@ -412,6 +440,13 @@ export async function discoverClaudeModels(
    }
  }
  
@@ -61,7 +107,7 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
  // cmd.exe reparses the whole `/c` string, so tokens need cmd-level escaping in
  // addition to the quoting the receiving program's own command line parser
  // (CommandLineToArgvW) expects. The token rules below follow https://qntm.org/cmd.
-@@ -452,7 +465,7 @@ function spawnPowerShellScript(
+@@ -452,7 +487,7 @@ function spawnPowerShellScript(
      "if (-not $ok) { exit 1 }",
    ].join("; ");
    const encoded = Buffer.from(script, "utf16le").toString("base64");
@@ -70,7 +116,7 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
      shell,
      ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
      options,
-@@ -469,28 +482,36 @@ export function spawnCommand(
+@@ -469,28 +504,36 @@ export function spawnCommand(
    args: string[],
    options: Parameters<typeof spawn>[2],
  ): ChildProcess {
@@ -114,7 +160,7 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
    if (process.platform === "win32") {
      const killer = spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], {
        stdio: "ignore",
-@@ -500,6 +521,11 @@ export function killProcessTree(child: ChildProcess): void {
+@@ -500,6 +543,11 @@ export function killProcessTree(child: ChildProcess): void {
      return;
    }
    try {
@@ -126,7 +172,7 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
      process.kill(-child.pid, "SIGKILL");
    } catch {
      try {
-@@ -590,7 +616,8 @@ function processEnvironment(
+@@ -590,7 +638,8 @@ function processEnvironment(
      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
      // Claude Code would add these as reminders to user messages and tool
      // results. The relay also strips anything else it adds there.
@@ -136,7 +182,7 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
      CLAUDE_CODE_MAX_RETRIES: "0",
      DISABLE_AUTO_COMPACT: "1",
-@@ -599,9 +626,13 @@ function processEnvironment(
+@@ -599,9 +648,13 @@ function processEnvironment(
      DISABLE_ERROR_REPORTING: "1",
    });
    // These flags also disable the feature flags that unlock Claude Code's served
@@ -153,7 +199,7 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
      env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
      env.DISABLE_TELEMETRY = "1";
    }
-@@ -614,10 +645,7 @@ async function writeFrame(child: ChildProcess, frame: NativeFrame): Promise<stri
+@@ -614,10 +667,7 @@ async function writeFrame(child: ChildProcess, frame: NativeFrame): Promise<stri
    if (!child.stdin?.writable) throw new Error("Claude Code stdin closed during history replay");
    const uuid = randomUUID();
    if (!child.stdin.write(`${JSON.stringify({ ...frame, uuid })}\n`)) {
@@ -165,7 +211,7 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
    }
    return uuid;
  }
-@@ -713,15 +741,23 @@ function setReplayCacheBreakpoints(messages: NativeRequestMessage[]): void {
+@@ -713,15 +763,23 @@ function setReplayCacheBreakpoints(messages: NativeRequestMessage[]): void {
    const userIndexes = messages
      .map((message, index) => (message.role === "user" ? index : -1))
      .filter((index) => index >= 0);
