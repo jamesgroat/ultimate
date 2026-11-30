@@ -56,7 +56,55 @@ it('asks Claude Code for the account catalog, not its built-in list', async () =
   child.exitCode = 0
   child.emit('exit', 0, null)
   stdout.end()
+  child.emit('close', 0, null)
   await expect(discovery).rejects.toThrow(/no selectable models/)
+})
+
+it('owns asynchronous discovery errors while output is open and until child close', async () => {
+  const { stdin, stdout, child } = fakeClaude()
+  const failure = Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+  const unowned: unknown[] = []
+  const discovery = discoverClaudeModels(env).then(
+    (models) => ({ models, error: undefined }),
+    (error: unknown) => ({ models: undefined, error }),
+  )
+  await until(() => stdin.readableLength > 0)
+  const requestId = JSON.parse(String(stdin.read()).split('\n')[0]).request_id as string
+  expect(stdout.readableEnded).toBe(false)
+  // The helper delivers kill failures asynchronously, independently of stdout and exit.
+  await Promise.resolve().then(() => {
+    try {
+      child.emit('error', failure)
+    } catch (error) {
+      unowned.push(error)
+    }
+  })
+  child.exitCode = 0
+  child.emit('exit', 0, null)
+  stdout.end(
+    `${JSON.stringify({
+      type: 'control_response',
+      response: {
+        request_id: requestId,
+        subtype: 'success',
+        response: { models: [{ value: 'default', displayName: 'Default', description: 'd' }] },
+      },
+    })}\n`,
+  )
+  // Even after an exit, output and helper errors can still arrive before close.
+  await Promise.resolve().then(() => {
+    try {
+      child.emit('error', new Error('second kill EPERM'))
+    } catch (error) {
+      unowned.push(error)
+    }
+  })
+  child.emit('close', 0, null)
+  const result = await discovery
+  expect(unowned).toEqual([])
+  expect(result.error).toBe(failure)
+  expect(result.models).toBeUndefined()
+  expect(child.listenerCount('error')).toBe(0)
 })
 
 // #544597: Fable 5.2, newer than Pi's built-in list, fell back to 200k / 64k; Claude Code reports 1M / 128k for it.
@@ -91,6 +139,7 @@ it('settles model discovery when Claude Code exits before its output ends', asyn
     })}\n`,
   )
 
+  child.emit('close', 0, null)
   await until(() => settled, 2000)
   await expect(discovery).resolves.toEqual([
     { value: 'default', displayName: 'Default', description: 'd' },
