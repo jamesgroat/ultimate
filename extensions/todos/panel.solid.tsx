@@ -35,21 +35,34 @@ const waits = 'text-amber-700 dark:text-amber-300'
 const webOrObsidianLinkWithoutClosingPunctuation =
   /((?:https?|obsidian):\/\/[^\s<>()]*[^\s<>().,;:!?'"])/
 
-function InboxWaiting(props: { count: (count: number) => void }) {
-  const { entries, failures } = Waiting()
+function InboxWaiting(props: {
+  count: (count: number) => void
+  incomplete: (text: string | undefined) => void
+}) {
+  const { entries, failures, status } = Waiting()
   createEffect(
     () => entries().length,
     (count) => {
       props.count(count)
     },
   )
-  onCleanup(() => props.count(0))
+  createEffect(
+    () => (status().state === 'complete' ? undefined : (status().text ?? '')),
+    (text) => {
+      props.incomplete(text)
+    },
+  )
+  onCleanup(() => {
+    props.count(0)
+    props.incomplete(undefined)
+  })
   return failures
 }
 
 export function TodoList() {
   const inboxOn = useEnabled('inbox')
   const [inbox, setInbox] = createSignal(0)
+  const [incomplete, setIncomplete] = createSignal<string>()
   const doc = useDocOf(() => ROOT, TodosDoc)
   const now = useNow(60_000)
   const [error, setError] = createSignal<string>()
@@ -114,15 +127,24 @@ export function TodoList() {
         <p class="px-3 pt-1.5 font-mono text-[11px] break-words text-error">{error()}</p>
       </Show>
       <Show when={inboxOn()}>
-        <InboxWaiting count={setInbox} />
+        <InboxWaiting count={setInbox} incomplete={setIncomplete} />
       </Show>
       <Show
         when={inbox() + open().length > 0}
         fallback={
-          <p class="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground">
-            <Check class="size-3.5 text-success" />
-            Nothing open for you or @ultimate.
-          </p>
+          <Show
+            when={incomplete() === undefined}
+            fallback={
+              <p class={cn('px-3 py-6 text-xs', waits)} data-todo-inbox-incomplete>
+                Inbox incomplete: {incomplete() || 'some sources are not yet known.'}
+              </p>
+            }
+          >
+            <p class="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground">
+              <Check class="size-3.5 text-success" />
+              Nothing open for you or @ultimate.
+            </p>
+          </Show>
         }
       >
         <Section empty={!inbox() && !yours().length} owner="user" title="For you">
