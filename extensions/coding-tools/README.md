@@ -37,8 +37,10 @@ When a background group ends on its own or is killed, the process that started i
 exit code or signal, the log path and its last 20 lines. The entry carries model text, so it is placed at the next
 boundary like a note: the agent reads it with its next input instead of polling the log. By default it wakes nobody. Add `continue: true` to a `background: true`
 build, training or scoring call that needs follow-up: its completion starts a new turn if the owner is idle,
-carrying the same exit status and log tail in the same card. The idle check and submission share a transaction;
-a busy owner gets only the note, not a queued follow-up. Both forms use the same group-specific request id,
+carrying the same exit status and log tail in the same card. A busy owner receives steering input: the outcome
+joins the next tool-boundary request, or starts a follow-up after an in-flight final answer. Like other steering
+input, it releases browser and subagent waits and explicitly interruptible bash calls; non-interruptible commands
+keep running. Both forms use the same group-specific request id,
 so one process end is delivered once. Completion is skipped once the conversation or an owner is concluded.
 Leave `continue` off for servers and watchers. Processes started by the harness (such as preview servers)
 do not pass through this bash completion path and never opt into waking. The watch is the group's own `ended` promise, nothing durable: a restart
