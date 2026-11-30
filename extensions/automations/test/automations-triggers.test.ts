@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { fauxProvider, fauxAssistantMessage, fauxText } from '@earendil-works/pi-ai/providers/faux'
-import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
-import type { ConversationId, Tx } from '@earendil-works/pi-durable'
+import { configure, defineDoc, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
+import type { ConversationId, JsonObject, Tx } from '@earendil-works/pi-durable'
 import type { JsonValue } from '@earendil-works/chord/json'
 import { afterEach, expect, it, vi } from 'vitest'
 import { context, prepareHarness } from '../../../server/harness.ts'
@@ -37,7 +37,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-async function fixture() {
+async function fixture(beforeOpen?: (opened: OpenHost, target: ConversationId) => Promise<void>) {
   const root = await temp('ultimate-triggers-')
   const prepared = await prepareHarness({
     ultimateRoot: root,
@@ -129,6 +129,7 @@ async function fixture() {
     await configure(tx, child.id, {})
     return child.id
   }, context)
+  await beforeOpen?.(opened, target)
   await lifecycle.open()
   await events.start()
   await ownerLifecycle.open()
@@ -196,6 +197,52 @@ async function fixture() {
     },
   }
 }
+
+it('opens an active legacy scheduled check without passing its result object as a task id', async () => {
+  const check = { at: Date.now(), ms: 2, result: 'quiet' }
+  const f = await fixture(async (opened, target) => {
+    const Old = defineDoc<{ next: number; automations: Record<string, JsonObject> }>({
+      kind: 'ultimate.automations',
+      version: 3,
+      scope: 'session',
+      checkpointWhen: () => false,
+      initial: () => ({ next: 1, automations: {} }),
+    })
+    await opened.harness.commit(async (tx) => {
+      const ledger = await tx.doc(Old)
+      ledger.next = 2
+      ledger.automations.A1 = {
+        id: 'A1',
+        name: 'Legacy scheduled check',
+        enabled: true,
+        createdAt: 1,
+        updatedAt: 1,
+        subscribers: ['@ultimate'],
+        schedule: { kind: 'every', ms: 86_400_000 },
+        runs: [],
+        fires: 0,
+        script: {
+          ask: 'Check a local fixture',
+          once: false,
+          conversationId: target,
+          state: 'running',
+          check,
+        },
+      }
+    }, context)
+  })
+
+  await f.reopen()
+
+  expect(await f.record('A1')).toMatchObject({
+    enabled: true,
+    fires: 0,
+    runs: [],
+    script: { state: 'running', legacyCheck: check },
+  })
+  expect((await f.record('A1')).script?.check).toBeUndefined()
+  expect(f.send).not.toHaveBeenCalled()
+})
 
 it('matches only new events, strict filters and excludes its own run conversations', async () => {
   const f = await fixture()
