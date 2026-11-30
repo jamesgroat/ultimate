@@ -149,6 +149,21 @@ it('reads an inactive chapter through the sandbox and rejects project with chapt
   expect(conflict.output).toContain('chapter and project cannot be used together')
 })
 
+it.each(['extensions', 'uiState'])(
+  'rejects a project argument to ultimate.%s instead of returning local data',
+  async (name) => {
+    const { server } = await fixture()
+    const result = await run(server, `return await ultimate.${name}({project: 'sk'});`)
+    expect(result.data.isError).toBe(true)
+    expect(result.output).toContain(
+      `ultimate.${name}() takes no arguments and reads only this instance. Call it without arguments; to inspect another instance, ask its Ultimate to run the helper there.`,
+    )
+    const valid = await run(server, `return await ultimate.${name}();`)
+    expect(valid.data.isError).not.toBe(true)
+    expect(valid.value).toBeDefined()
+  },
+)
+
 it('names the fix when a script describes an unknown tool', async () => {
   const { server } = await fixture()
   const unknown = await run(server, `return await describeTool('no-such-tool');`)
