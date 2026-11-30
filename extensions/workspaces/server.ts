@@ -29,6 +29,7 @@ import {
   IsolationAction,
   PendingAction,
   ProgressAction,
+  PreservedAction,
   RepoAction,
   StatsAction,
 } from './refs.ts'
@@ -133,6 +134,7 @@ export const actions = {
   },
   stats: implementAction(StatsAction, (_args, { host }) => workspaces(host).stats(context)),
   disk: implementAction(DiskAction, (_args, { host }) => workspaces(host).disk()),
+  preserved: implementAction(PreservedAction, (_args, { host }) => workspaces(host).preserved()),
 }
 export default function workspaceExtension(host: ExtensionHost) {
   host.want(Branches)

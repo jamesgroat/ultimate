@@ -63,7 +63,10 @@ never races its own removal; recovery finishes interrupted removals and returns 
 `ready`.
 
 On open, a background pass releases concluded conversations' checkouts, then `sweep` removes clean checkouts in
-`<home>/worktrees` that no record knows (an earlier chapter made them), naming the others in a notice.
+`<home>/worktrees` that no record knows (an earlier chapter made them). Retained paths appear in Activity as
+information and in Info's Workspaces section, not in System diagnostics or Activity's Problems filter. Inspection
+and cleanup failures remain warnings. A complete successful sweep replaces the preserved list; an interrupted or
+incomplete sweep keeps previously retained paths until a later complete sweep.
 
 ## Tool, actions and service
 
@@ -80,6 +83,8 @@ below.
 - `discard {id}`: removes a clean checkout and keeps its branch until reuse.
 - `stats` counts checkouts by state, commits and uncommitted changes; `disk` measures the worktrees directory with
   `du` (on btrfs also the real size with shared blocks counted once), one at a time and cached for a minute.
+- `preserved` returns paths retained by cleanup in this process. It only reads the latest sweep's results; refreshing
+  the panel never runs cleanup.
 
 `WorkspacesApi` (`api.ts`) exposes the records (`get`, `create`, `ready`, `discard`, `release`) and `land(id)`, which
 fast-forwards a worker's source to its clean tip for `subagent land`; it refuses moved or diverged targets and never

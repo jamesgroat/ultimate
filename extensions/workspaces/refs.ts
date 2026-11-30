@@ -43,6 +43,8 @@ export const PendingAction = actionRef<{ ids: ConversationId[] }, KeptWork[]>(
 export const StatsAction = actionRef<null, WorkspaceStats>('workspaces', 'stats')
 /** No arguments → the disk space the worktrees take (on btrfs also with shared blocks counted once), at most a minute old. */
 export const DiskAction = actionRef<null, WorkspaceDisk>('workspaces', 'disk')
+/** No arguments → paths retained by cleanup in this process; reads the latest sweep without running cleanup. */
+export const PreservedAction = actionRef<null, string[]>('workspaces', 'preserved')
 /**
  * No arguments → whether the project can start isolated conversations; once it can, the project's lander is stood up
  * if it has none.
