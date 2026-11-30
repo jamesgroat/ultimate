@@ -19,7 +19,7 @@ import {
   useSystem,
 } from '@/sdk/solid'
 import { ConversationRef } from '../conversations/ui.solid.tsx'
-import { DiskAction, InfoAction, StatsAction, WorkspacesDoc } from './refs.ts'
+import { DiskAction, InfoAction, PreservedAction, StatsAction, WorkspacesDoc } from './refs.ts'
 import type { QueueEntry, Workspace, WorkspaceIndex } from './types.ts'
 
 const heading = 'mb-1 font-mono text-[10.5px] text-muted-foreground/70'
@@ -76,7 +76,46 @@ export function Workspaces() {
         )}
       </Show>
       <Stats records={index()?.items} />
+      <Preserved />
     </div>
+  )
+}
+
+function Preserved() {
+  const preserved = useAction(PreservedAction, null, { conversation: ROOT, focus: true })
+  return (
+    <Show when={preserved.data()?.length || preserved.error()}>
+      <section aria-label="Preserved worktrees">
+        <div class={cn(heading, 'flex items-center gap-1.5')}>
+          <h3>preserved worktrees</h3>
+          <Button
+            aria-label="Refresh preserved worktrees"
+            class="ml-auto size-5 text-muted-foreground hover:text-foreground"
+            disabled={preserved.loading()}
+            onClick={() => preserved.refetch()}
+            size="icon-xs"
+            variant="ghost"
+          >
+            <RefreshCw class={cn('size-3', preserved.loading() && 'animate-spin')} />
+          </Button>
+        </div>
+        <p class="mb-1.5 font-mono text-[11px] text-muted-foreground">
+          Kept by cleanup. Files and branches are untouched.
+        </p>
+        <For each={preserved.data() ?? []}>
+          {(path) => (
+            <div class="font-mono text-[11px] break-all">
+              <CopyValue field="preserved worktree path" value={path}>
+                <span class="break-all whitespace-normal">{path}</span>
+              </CopyValue>
+            </div>
+          )}
+        </For>
+        <Show when={preserved.error()}>
+          <p class="font-mono text-[11px] text-error">{preserved.error()?.message}</p>
+        </Show>
+      </section>
+    </Show>
   )
 }
 

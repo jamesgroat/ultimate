@@ -48,6 +48,7 @@ import type {
 } from './types.ts'
 import type { KeptWork } from '../conversations/types.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
+import { NoticeEvent } from '../../shared/events.ts'
 
 export const Workspaces = defineDoc<WorkspaceIndex>({
   kind: WorkspacesDoc.kind,
@@ -216,6 +217,7 @@ export function workspaces(host: Host) {
       if (sourceWriteQueues.get(source) === queued) sourceWriteQueues.delete(source)
     }
   }
+  const preserved = host.resource('workspaces.preserved', () => new Set<string>())
   const disk = host.resource(
     'workspaces.disk',
     (): { last?: WorkspaceDisk; running?: Promise<WorkspaceDisk> } => ({}),
@@ -690,7 +692,10 @@ export function workspaces(host: Host) {
       if (error.code === 'ENOENT') return []
       throw error
     })
-    if (!names.length) return []
+    if (!names.length) {
+      if (!signal?.aborted) preserved.clear()
+      return []
+    }
     const checkout = await isolatable(host.projectRoot)
     if ('reason' in checkout) return []
     const { source, target } = checkout
@@ -705,6 +710,7 @@ export function workspaces(host: Host) {
     ])
     const root = await realpath(directory)
     const kept: string[] = []
+    let complete = true
     for (const name of names) {
       if (signal?.aborted) break
       const path = join(root, name)
@@ -721,8 +727,13 @@ export function workspaces(host: Host) {
         const work = await workLostWithCheckout({ path, branch: branch ?? '', target }).catch(
           (error: unknown) => ({ uncommitted: 0, unlanded: 0, reason: failure(error) }),
         )
+        if (work.reason) {
+          complete = false
+          host.notice(`Could not inspect unrecorded worktree ${path}: ${work.reason}`)
+        }
         if (work.uncommitted || work.unlanded || work.reason) {
           kept.push(path)
+          preserved.add(path)
           return
         }
         await git(source, 'worktree', 'remove', path)
@@ -731,7 +742,19 @@ export function workspaces(host: Host) {
       })
     }
     if (kept.length)
-      host.notice(`Kept ${kept.length} unrecorded worktrees with changes: ${kept.join(', ')}`)
+      await host.harness().commit(
+        (tx) =>
+          host.emit(tx, NoticeEvent, {
+            extension: 'workspaces',
+            level: 'info',
+            message: `Kept ${kept.length} unrecorded worktrees: ${kept.join(', ')}`,
+          }),
+        context,
+      )
+    if (complete && !signal?.aborted) {
+      preserved.clear()
+      for (const path of kept) preserved.add(path)
+    }
     return kept
   }
   async function refuseLanderBypass(source: string, target: string) {
@@ -1025,6 +1048,7 @@ export function workspaces(host: Host) {
     release,
     settleLanded,
     sweep,
+    preserved: () => [...preserved],
     async create(tx: Tx, id: ConversationId, cwd: string) {
       if (
         !host.extensions().some((extension) => extension.name === 'workspaces' && extension.enabled)
