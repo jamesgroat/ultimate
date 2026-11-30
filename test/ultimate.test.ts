@@ -93,7 +93,7 @@ async function fixture(onRequest?: (text: string, home: string) => Promise<void>
         return fauxAssistantMessage([fauxToolCall('message', JSON.parse(command.slice(5)))], {
           stopReason: 'toolUse',
         })
-      const request = /^Message from [\s\S]*\nAgent request (\d+):/.exec(text)
+      const request = /^Message from [^\n]+\nrequest \{ id: (\d+),/.exec(text)
       if (last.role === 'user' && request)
         return fauxAssistantMessage(
           [
@@ -372,7 +372,7 @@ it('refreshes standing definitions for numeric-address deliveries', async () => 
 
 it('refreshes standing definitions before delivering automatic replies', async () => {
   const f = await fixture(async (text, home) => {
-    if (text.startsWith('Message from') && text.includes('\nRoll after edit\n'))
+    if (text.startsWith('Message from') && text.endsWith('\nRoll after edit'))
       await writeFile(
         join(home, '.ultimate/agents/ultimate.md'),
         (await readFile(resolve('agents/ultimate.md'), 'utf8')) + '\nEdited reply recipient.',

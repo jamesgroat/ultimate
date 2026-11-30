@@ -49,7 +49,10 @@ async function ultimate(userHome: string, ultimateRoot: string, name: string) {
     const last = transcript.messages.findLast((message) => message.role !== 'system')!
     const text = textOf(last.content)
     seen.push(text)
-    const command = text.startsWith('Message from') ? text.split('\n')[1] : text
+    const lines = text.split('\n')
+    const command = text.startsWith('Message from')
+      ? lines[lines[1].startsWith('request {') ? 2 : 1]
+      : text
     if (last.role === 'user' && command.startsWith('TELL '))
       return fauxAssistantMessage([fauxToolCall('codemode', { code: command.slice(5) })], {
         stopReason: 'toolUse',

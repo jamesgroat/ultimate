@@ -354,7 +354,10 @@ async function fixture(
         ? last.content
         : last.content.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('')
     observed.push(text)
-    const command = text.startsWith('Message from') ? text.split('\n')[1] : text
+    const lines = text.split('\n')
+    const command = text.startsWith('Message from')
+      ? lines[lines[1].startsWith('request {') ? 2 : 1]
+      : text
     if (last.role === 'user' && command.startsWith('BRANCH '))
       return fauxAssistantMessage([fauxToolCall('branch', JSON.parse(command.slice(7)))], {
         stopReason: 'toolUse',
@@ -473,8 +476,7 @@ async function fixture(
     if (
       last.role === 'user' &&
       text.startsWith('Message from') &&
-      text.includes('Agent request ') &&
-      text.lastIndexOf('\nAgent request ') > text.lastIndexOf('\nOne-way message:') &&
+      lines[1].startsWith('request {') &&
       !text.includes('FINALONLY')
     )
       return fauxAssistantMessage(
@@ -665,9 +667,16 @@ it('keeps final prose and one-way notes separate from explicit request completio
   await f.recipient.waitForIdle(context)
   expect((await f.log())!.messages[0].state).toBe('delivered')
   expect(await replies(f)).toHaveLength(0)
-  expect(
-    f.observed.filter((text) => text.includes('This is the only corrective nudge this run.')),
-  ).toHaveLength(1)
+  expect(f.observed).toContainEqual(
+    expect.stringMatching(
+      /^Message from [^\n]+:\nrequest \{ id: 1, action: 'reply', text \} [^\n]+\nFINALONLY$/,
+    ),
+  )
+  const nudges = f.observed.filter((text) =>
+    text.includes('This is the only corrective nudge this run.'),
+  )
+  expect(nudges).toHaveLength(1)
+  expect(nudges[0]).toMatch(/^request \{ id: 1, action: 'reply', text \} to answer\./)
   await f.send(`#${f.recipient.id}`, 'Unrelated one-way input', { reply: false })
   await f.recipient.waitForIdle(context)
   expect(
@@ -2804,7 +2813,7 @@ it("sends @ultimate's answer to a branch it concluded to the agent whose request
     (e) => e.kind === 'board.reply',
   )!
   expect(reply.model![0].content).toContain(
-    `#${id} works on #${f.recipient.id}'s message ${asked.id}.`,
+    `\nrequest { id: ${asked.id}, action: 'reply', text } returns #${id}'s result for #${f.recipient.id}'s message ${asked.id}; final prose leaves it open.`,
   )
   await conversationActions.conclude(
     { ids: [id] },

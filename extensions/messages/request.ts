@@ -116,7 +116,7 @@ export function requestNudge(host: ExtensionHost) {
       return ids.length
         ? {
             kind: 'continue' as const,
-            continue: `Agent requests ${ids.join(', ')} remain unanswered. Use request { id, action: 'reply', text } to answer exactly one, or action: 'work' to select it and acknowledge continuing work. Final prose does not answer them. This is the only corrective nudge this run.`,
+            continue: `${ids.map((id) => `request { id: ${id}, action: 'reply', text }`).join(' or ')} to answer. Agent requests ${ids.join(', ')} remain unanswered; action: 'work' selects one and acknowledges continuing work. Final prose does not answer them. This is the only corrective nudge this run.`,
           }
         : undefined
     },

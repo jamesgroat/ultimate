@@ -247,7 +247,7 @@ export async function servesLine(
       if (owner.kind !== 'branch' || owner.id !== from) return []
       const label = request.remote ? remoteLabel(request.remote) : `#${request.from}`
       return [
-        `\n#${from} works on ${label}'s message ${request.message}. Return the result with request { id: ${request.message}, action: 'reply', text }; final prose leaves it open.`,
+        `\nrequest { id: ${request.message}, action: 'reply', text } returns #${from}'s result for ${label}'s message ${request.message}; final prose leaves it open.`,
       ]
     })
     .join('')

@@ -104,7 +104,7 @@ export function delivery(host: ExtensionHost) {
           m.from === 'user' && m.re !== undefined ? `Answer to message ${m.re}:\n` : ''
         const body = task.input.note
           ? `Note from ${task.input.fromLabel} (one-way update, no answer goes back):\n${m.text}${serves}`
-          : `Message from ${task.input.fromLabel}${m.from === 'remote' ? " (another project's Ultimate, not the user)" : ''}:\n${answeredQuestionLabel}${m.text}${m.reply ? (m.from === 'user' ? `\nAnswer the user here.` : `\nAgent request ${m.id}: use request { id: ${m.id}, action: 'reply', text } to answer; action: 'work' records continuing work. Final prose and one-way notes do not answer it.`) : `\nOne-way message: ${task.input.fromLabel} expects no answer, and your answer here is not sent to it. If it needs to hear from you, message it.`}${serves}`
+          : `Message from ${task.input.fromLabel}${m.from === 'remote' ? " (another project's Ultimate, not the user)" : ''}:\n${m.reply && m.from !== 'user' ? `request { id: ${m.id}, action: 'reply', text } to answer Agent request ${m.id}; action: 'work' records continuing work. Final prose and one-way notes do not answer it.\n` : ''}${answeredQuestionLabel}${m.text}${m.reply ? (m.from === 'user' ? `\nAnswer the user here.` : '') : `\nOne-way message: ${task.input.fromLabel} expects no answer, and your answer here is not sent to it. If it needs to hear from you, message it.`}${serves}`
         const content = replayStableImages.length
           ? [{ type: 'text' as const, text: body }, ...replayStableImages]
           : body

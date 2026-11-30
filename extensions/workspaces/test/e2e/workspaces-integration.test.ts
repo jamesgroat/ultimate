@@ -231,7 +231,7 @@ async function fixture(
       const { tool, args } = JSON.parse(text.slice(5))
       return fauxAssistantMessage(fauxToolCall(tool, args), { stopReason: 'toolUse' })
     }
-    const request = /^Message from [\s\S]*\nAgent request (\d+):/.exec(text)
+    const request = /^Message from [^\n]+\nrequest \{ id: (\d+),/.exec(text)
     if (last.role === 'user' && request)
       return fauxAssistantMessage(
         fauxToolCall('request', { id: Number(request[1]), action: 'reply', text: 'finished' }),

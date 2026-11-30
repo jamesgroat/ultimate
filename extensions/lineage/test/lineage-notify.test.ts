@@ -113,7 +113,7 @@ it('does not repeat an answer the caller already received as a reply', async () 
         return fauxAssistantMessage([fauxToolCall(tool, JSON.parse(text.slice(command.length)))], {
           stopReason: 'toolUse',
         })
-    const request = /^Message from [\s\S]*\nAgent request (\d+):/.exec(text)
+    const request = /^Message from [^\n]+\nrequest \{ id: (\d+),/.exec(text)
     if (last.role === 'user' && request)
       return fauxAssistantMessage(
         [
