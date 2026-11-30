@@ -23,6 +23,7 @@ import { context, prepareHarness } from '../../../../server/harness.ts'
 import { Metadata } from '../../../../server/metadata.ts'
 import { eventLog, eventStatusReader } from '../../../../server/events.ts'
 import { UiState } from '../../../../shared/ui-state.ts'
+import { NoticeEvent } from '../../../../shared/events.ts'
 import type { ExtensionHost } from '../../../../server/extensions.ts'
 import type { ActionContext } from '../../../../server/actions.ts'
 import workspaceExtension, { actions, order as workspacesOrder } from '../../server.ts'
@@ -2215,9 +2216,42 @@ it('sweep removes unrecorded clean worktrees and merged branches but keeps and r
   expect(await readFile(join(dirty, 'draft.txt'), 'utf8')).toBe('draft')
   expect(await git(f.projectRoot, 'worktree', 'list', '--porcelain')).toContain(dirty)
   expect(await git(f.projectRoot, 'branch', '--list', 'ultimate/x-998')).toContain('ultimate/x-998')
-  expect(f.notice.mock.calls.map(([message]) => message).join('\n')).toContain(
-    `unrecorded worktrees with changes: ${dirty}`,
+  expect(f.notice).not.toHaveBeenCalled()
+  expect(await f.host.eventLog.recent({ events: [NoticeEvent] })).toEqual([
+    expect.objectContaining({
+      data: {
+        extension: 'workspaces',
+        level: 'info',
+        message: `Kept 1 unrecorded worktrees: ${dirty}`,
+      },
+    }),
+  ])
+  const actionContext = { host: f.host } as ActionContext
+  expect(actions.preserved(null, actionContext)).toEqual([dirty])
+  await unlink(join(dirty, 'draft.txt'))
+  expect(actions.preserved(null, actionContext)).toEqual([dirty])
+  expect(await git(f.projectRoot, 'worktree', 'list', '--porcelain')).toContain(dirty)
+  expect(await f.service.sweep(context, AbortSignal.abort())).toEqual([])
+  expect(f.service.preserved()).toEqual([dirty])
+  expect(await f.service.sweep(context)).toEqual([])
+  expect(actions.preserved(null, actionContext)).toEqual([])
+})
+it.concurrent('sweep reports inspection failures and keeps the previous preserved paths until a complete sweep', async () => {
+  const f = await fixture()
+  await mkdir(join(f.home, 'worktrees'), { recursive: true })
+  const dirty = join(f.home, 'worktrees', '997')
+  await git(f.projectRoot, 'worktree', 'add', dirty, '-b', 'ultimate/x-997')
+  await writeFile(join(dirty, 'draft.txt'), 'draft')
+  expect(await f.service.sweep(context)).toEqual([dirty])
+  await git(f.projectRoot, 'worktree', 'remove', '--force', dirty)
+  const broken = join(f.home, 'worktrees', '996')
+  await git(f.projectRoot, 'worktree', 'add', broken, '-b', 'ultimate/x-996')
+  await writeFile(join(broken, '.git'), `gitdir: ${join(f.home, 'missing')}\n`)
+  expect(await f.service.sweep(context)).toEqual([broken])
+  expect(f.notice).toHaveBeenCalledWith(
+    expect.stringContaining(`Could not inspect unrecorded worktree ${broken}:`),
   )
+  expect(f.service.preserved()).toEqual([dirty, broken])
 })
 it.concurrent('release includes transitively owned checkouts but not unrelated conversations', async () => {
   const f = await fixture()

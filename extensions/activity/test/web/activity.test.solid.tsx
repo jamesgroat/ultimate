@@ -245,6 +245,7 @@ it('filters problems and time through durable state, and offers System only when
   )
 
   await act('4 problems: Show only problems', 'press')
+  expect(container.textContent).not.toContain('Notice 2')
   expect(rows(container).map(({ tone }) => tone)).toEqual(['error', 'warning', 'error', 'warning'])
   expect(control('4 problems: Show only problems')).toBeUndefined()
   await act('Activity time range', 'setValue', '24h')

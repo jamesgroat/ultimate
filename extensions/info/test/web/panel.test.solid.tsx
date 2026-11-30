@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => ({
   server: undefined as ReturnType<typeof fakeSubscriptions> | undefined,
   writes: [] as { key: string; value: unknown; source: string | null }[],
   restarts: 0,
+  preservedReads: 0,
 }))
 
 const repo = '/home/test/project'
@@ -61,6 +62,10 @@ vi.mock('../../../../web/src/sdk/client.ts', async () => {
           dirty: 0,
         } satisfies WorkspaceStats,
       })
+    if (path === '/api/extensions/workspaces/actions/preserved') {
+      harness.preservedReads++
+      return Response.json({ result: [`${repo}/checkouts/preserved-draft`] })
+    }
     if (path === '/api/extensions/workspaces/actions/disk')
       return Response.json({ result: { bytes: 2000, real: null, at: 0 } })
     return harness.server?.handle(path, init) ?? Response.json({ ok: true })
@@ -166,6 +171,13 @@ it('names all Info controls and persists an agent’s collapsed section', async 
   })
   await settle()
   flush()
+
+  expect(container.textContent).toContain(`${repo}/checkouts/preserved-draft`)
+  const reads = harness.preservedReads
+  expect(
+    await agent.act({ steps: [{ ref: 'Refresh preserved worktrees', action: 'press' }] }),
+  ).toMatchObject({ ok: true })
+  expect(harness.preservedReads).toBe(reads + 1)
 
   const controls = agent.snapshot().filter((entry) => !entry.offPage)
   const sections = controls.filter((entry) => entry.component === 'collapsible' && entry.open)
