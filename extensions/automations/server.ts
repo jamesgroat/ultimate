@@ -968,7 +968,9 @@ export default function automations(host: ExtensionHost) {
         .harness()
         .snapshot(Standing, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)
       return Object.values(state?.automations ?? {})
-        .filter((a) => a.script && (a.enabled || a.script.state !== 'done'))
+        .filter(
+          (a) => a.script && (a.scope === 'project' || a.enabled || a.script.state !== 'done'),
+        )
         .map((a) => {
           const automation = json(a)
           const transfer = {
@@ -985,7 +987,11 @@ export default function automations(host: ExtensionHost) {
               if (!name) throw new Error(`Subscriber #${s} is not a standing agent`)
               return `@${name}`
             })
-            if (a.script && !['running', 'stopped'].includes(a.script.state))
+            if (
+              a.script &&
+              !['running', 'stopped'].includes(a.script.state) &&
+              !(a.scope === 'project' && a.script.state === 'done')
+            )
               throw new Error(`Script is ${a.script.state}; recreate after review`)
             if (a.condition?.of.startsWith('#')) throw new Error('Context target is chapter-local')
             return transfer
@@ -1053,7 +1059,12 @@ export default function automations(host: ExtensionHost) {
           const a = (await tx.doc(Automations)).automations[adopted!.id]
           a.transferReady = true
           a.enabled = transfer.automation.enabled
-          a.script!.state = a.enabled ? 'running' : 'stopped'
+          a.script!.state =
+            transfer.automation.script!.state === 'done'
+              ? 'done'
+              : a.enabled
+                ? 'running'
+                : 'stopped'
           return json(a)
         }, BACKGROUND_CONTEXT)
       }

@@ -207,7 +207,10 @@ export async function buildSeed(host: ExtensionHost, prepared: Prepared): Promis
       names.add(name)
     }
     const watchers = automations
-      .filter((item) => item.script && (item.enabled || item.script.state !== 'done'))
+      .filter(
+        (item) =>
+          item.script && (item.scope === 'project' || item.enabled || item.script.state !== 'done'),
+      )
       .map(({ id, scope, name, script, prompt, agent, model, thinking }) => ({
         id,
         ...(scope ? { scope } : {}),

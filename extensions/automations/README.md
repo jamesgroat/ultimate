@@ -120,7 +120,7 @@ edits apply after landing.
 
 ### Chapter transfer
 
-Dream exports enabled and paused scripts through `AutomationsApi.exportScripts` and adopts each through `adoptScript`. Executable permissions and machine-local state are copied to the new chapter's isolated runtime folder; project executables still run from the trusted checkout. Settings, keys, secret names (never values), standing subscribers and handler defaults survive. Local numeric subscribers are translated only when they name a standing agent; other chapter-local references require recreation.
+Dream exports enabled and paused scripts, plus completed project scripts, through `AutomationsApi.exportScripts` and adopts each through `adoptScript`. Executable permissions and machine-local state are copied to the new chapter's isolated runtime folder; project executables still run from the trusted checkout. Settings, keys, secret names (never values), standing subscribers and handler defaults survive. Completed project scripts keep their done state and state/ receipts, so a later resume does not repeat a stale FIRE. Local numeric subscribers are translated only when they name a standing agent; other chapter-local references require recreation.
 
 Adoption reserves a stopped record with its own transfer key before copying, publishes state before the executable, then activates enabled scripts without briefing a watcher. Replays find that record and the published executable instead of allocating or copying again. Dream records an applied or failed receipt per source item; failures retain source files and become recreation to-dos. Failed or incomplete script setup is explicitly untransferable, not silently omitted.
 

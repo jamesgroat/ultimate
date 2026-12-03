@@ -1195,3 +1195,41 @@ it('names the next fire in UTC and from now in the tool receipt and list', async
   expect(list[1]).not.toContain('next:')
   expect(list[2]).toContain('next: 2026-11-22T19:00:00Z')
 })
+
+it('exports completed project scripts with done state and persistent receipt paths, not completed user scripts', async () => {
+  const f = await fixture()
+  await f.opened.harness.commit(async (tx) => {
+    const ledger = await tx.doc(Automations)
+    for (const [id, scope] of [
+      ['project-once', 'project'],
+      ['A1', undefined],
+    ] as const)
+      ledger.automations[id] = {
+        id,
+        ...(scope ? { scope } : {}),
+        name: id,
+        enabled: false,
+        createdAt: 1,
+        updatedAt: 1,
+        subscribers: ['@ultimate'],
+        runs: [],
+        fires: 1,
+        script: { ask: 'Watch', once: true, conversationId: f.opened.root.id, state: 'done' },
+      }
+  }, context)
+  const service = f.provided.get('automations') as import('../api.ts').AutomationsService
+  const transfers = await service.exportScripts()
+  expect(transfers).toHaveLength(1)
+  expect(transfers[0]).toMatchObject({
+    automation: {
+      id: 'project-once',
+      enabled: false,
+      fires: 1,
+      script: { state: 'done', once: true },
+    },
+  })
+  expect(transfers[0].error).toBeUndefined()
+  expect(transfers[0].state).toMatch(/project-once\/state$/)
+  await f.reopen()
+  expect(await service.exportScripts()).toEqual(transfers)
+})

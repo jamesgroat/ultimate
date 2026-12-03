@@ -83,7 +83,7 @@ made active again (`lib/chapters.ts`).
 `writeSeed(chapterDir, seed)` to `seed.json`. It carries the prepared learned lines and handover (`continues`), every
 root's memories (slug collisions keep the newest `updated`; a lost `about-*` memory fails the seed), open to-dos and
 questions (each with the conversation that asked it), the open conversations (`open`: listed, not concluded and not
-owned, and not a root, a standing agent or a watcher or automation run), and enabled automations plus enabled and paused scripts, with
+owned, and not a root, a standing agent or a watcher or automation run), and enabled automations plus enabled and paused scripts and completed project scripts, with
 counts. `prepare` reads the same open conversations and questions and answers with `unmentioned`, those whose `#id`
 its handoff does not name; the `dream.prepared` card's model text names them too. The built-in dream automations are not among them: the
 seed says only whether each was enabled, and the new chapter makes its own. Conversation docs are read through the
