@@ -213,7 +213,7 @@ export function supervisor(
 ) {
   const reloadStableProcessState = host.resource('automations.supervisor.state', () => ({
     runs: new Map<string, Run>(),
-    launches: new Set<Promise<void>>(),
+    launches: new Map<string, Promise<void>>(),
     effects: new Map<string, Promise<void>>(),
     closing: false,
   }))
@@ -660,12 +660,14 @@ export function supervisor(
     } else if ((await readPid(id)) === pid) await cleanup(id, pid)
   }
   async function launch(id: string, previousPid?: number) {
+    const inFlight = launches.get(id)
+    if (inFlight) return inFlight
     const work = launchRun(id, previousPid)
-    launches.add(work)
+    launches.set(id, work)
     try {
       await work
     } finally {
-      launches.delete(work)
+      launches.delete(id)
     }
   }
   async function launchRun(id: string, previousPid?: number) {
@@ -898,7 +900,7 @@ export function supervisor(
   }
   const close = async () => {
     reloadStableProcessState.closing = true
-    await Promise.allSettled(launches)
+    await Promise.allSettled(launches.values())
     for (const [id, run] of runs) await stopProcess(id, run.child.pid, 'shutdown')
   }
   const Check = defineTask<{ id: string }, { phase: 'run' | 'launch' | 'settled' }, null>({

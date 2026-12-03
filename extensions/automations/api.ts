@@ -6,7 +6,7 @@ import type { Automation, AutomationListItem, CreateArgs } from './types.shared.
 export type { LegacyScriptTransfer, ScriptTransfer } from './transfer.ts'
 import type { LegacyScriptTransfer, ScriptTransfer } from './transfer.ts'
 export type AutomationsService = {
-  /** Snapshot enabled and paused scripts with portable standing subscribers and local source paths. */
+  /** Snapshot enabled and paused scripts, plus completed project scripts with portable standing subscribers and local source paths. */
   exportScripts(): Promise<ScriptTransfer[]>
   /** Copy a script and state, then activate without briefing its watcher. Idempotent by transfer key. */
   adoptScript(transfer: ScriptTransfer | LegacyScriptTransfer, key: string): Promise<Automation>

@@ -230,3 +230,64 @@ it('runs bounded scheduled checks quietly, fires only on stdout, and repairs fai
   )
   await f.invoke('automations', 'pause', { id: sub.id })
 })
+
+it('carries completed project once receipts and rearms running scripts through real chapter open and reopen', async () => {
+  const f = await fixture()
+  for (const [id, once] of [
+    ['completed', true],
+    ['armed', false],
+  ] as const) {
+    const project = join(f.root, '.ultimate/automations', id)
+    await run(
+      project,
+      'if [ -f "$AUTOMATION_STATE/fired" ]; then echo quiet >&2; else echo saved > "$AUTOMATION_STATE/fired"; echo FIRE first; fi; sleep 60',
+    )
+    await writeFile(join(project, 'automation.json'), JSON.stringify({ ask: 'Watch', once }))
+    await f.invoke('automations', 'list')
+    await f.invoke('automations', 'resume', { id })
+  }
+  const get = async (id: string) =>
+    (await app!.harness.snapshot(Automations, context))!.automations[id]
+  await until(
+    async () =>
+      (await get('completed')).script!.state === 'done' && (await get('armed')).fires === 1,
+  )
+  const seed = (await f.invoke('transfer-proof', 'seed')) as Seed
+  expect(seed.transfers!.map((t) => ('id' in t ? t.id : t.automation.id)).toSorted()).toEqual([
+    'armed',
+    'completed',
+  ])
+  await app!.close()
+  app = undefined
+  await writeSeed(join(f.home, 'chapters/next'), seed)
+  await prepareChapterRequest(f.home, 'next')()
+  for (let open = 0; open < 2; open++) {
+    app = await fauxServer(f.options)
+    await until(async () => !!(await get('armed')).script!.pid)
+    expect(await get('completed')).toMatchObject({
+      enabled: false,
+      fires: 0,
+      script: { once: true, state: 'done' },
+    })
+    for (const id of ['completed', 'armed'])
+      expect(await readFile(join(f.folder(id, 'next'), 'state/fired'), 'utf8')).toBe('saved\n')
+    await until(async () =>
+      (await readFile(join(f.folder('armed', 'next'), 'output.log'), 'utf8')).includes('quiet'),
+    )
+    expect((await get('armed')).fires).toBe(0)
+    expect(await app.harness.snapshot(SeedState, ROOT_CONVERSATION_ID, context)).toMatchObject({
+      scripts: { completed: { status: 'applied' }, armed: { status: 'applied' } },
+    })
+    if (open === 1) {
+      await f.invoke('automations', 'resume', { id: 'completed' })
+      await until(async () =>
+        (
+          await readFile(join(f.folder('completed', 'next'), 'output.log'), 'utf8').catch(() => '')
+        ).includes('quiet'),
+      )
+    }
+    expect((await get('completed')).fires).toBe(0)
+    await app.close()
+    app = undefined
+  }
+})
