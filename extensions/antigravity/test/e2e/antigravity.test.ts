@@ -144,6 +144,19 @@ it('names the fix when agy is logged out or exits without a result', async () =>
   expect(missing.data.error).toContain('was not found: install the Antigravity CLI')
 })
 
+it('does not misreport a non-executable CLI as missing', async () => {
+  const server = await boot()
+  const id = await conversation(server)
+  const blocked = join(directory, 'blocked-agy')
+  await writeFile(blocked, '#!/bin/sh\nexit 0\n', { mode: 0o600 })
+  vi.stubEnv('ULTIMATE_AGY_COMMAND', blocked)
+  await delegate(server, id, { task: 'anything' })
+  const [result] = await results(server, id, 1)
+  expect(result.data).toMatchObject({ status: 'failed', exitCode: 126 })
+  expect(result.data.error).toContain('Permission denied')
+  expect(result.data.error).not.toContain('was not found')
+})
+
 it.each([
   { title: 'a new run once agy named its conversation', args: {}, expected: 'agy-1' },
   { title: 'a continuation', args: { conversation: 'agy-7' }, expected: 'agy-7' },

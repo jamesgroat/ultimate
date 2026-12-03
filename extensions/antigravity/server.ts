@@ -176,7 +176,9 @@ export default function antigravity(
         if (checkpointFailed) throw checkpointFailed
         const tail = stderr.trim().split('\n').slice(-10).join('\n')
         const failure =
-          exitCode === 127 || /ENOENT/.test(spawnError ?? '')
+          exitCode === 127 ||
+          (exitCode === 126 && /No such file or directory/.test(stderr)) ||
+          /ENOENT/.test(spawnError ?? '')
             ? `\`${command()}\` was not found: install the Antigravity CLI and log in by running \`agy\` once.`
             : /authentication required/i.test(`${last?.error ?? ''}\n${stderr}`)
               ? 'agy is not logged in: run `agy` once interactively to log in, then call antigravity again.'
