@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core'
 import { afterEach, expect, it } from 'vitest'
 import { browserBinary } from '../../extensions/browser/server.ts'
 import { maxImageBytes } from '../../shared/protocol.ts'
-import { prebuiltServer, removeTemp, temp, until } from '../helpers.ts'
+import { prebuiltServer, post, removeTemp, temp, until } from '../helpers.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -38,12 +38,16 @@ it('resizes a pasted image over the limit and sends it', async () => {
   })
   cleanup.push(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-  await page.goto(server.url)
-  const editor = page.locator('#app [data-ui="composer"] textarea')
+  const standing = await post(server, '/api/extensions/subagents/actions/standing', {
+    args: { name: 'ultimate' },
+  })
+  await page.goto(`${server.url}/?conversation=${standing.data.result}`)
+  const selector = `#app [data-ui="composer"] textarea[data-conversation="${standing.data.result}"]:enabled`
+  const editor = page.locator(selector)
   await editor.waitFor()
   // A 3000×2400 PNG of noise: far over 2 MiB, as a phone photo or 5K screenshot would be. It takes a while to make,
   // and the composer may render a new editor meanwhile, so the paste goes to the one on the page once it is made.
-  const size = await page.evaluate(async () => {
+  const size = await page.evaluate(async (editorSelector) => {
     const canvas = new OffscreenCanvas(3000, 2400)
     const context = canvas.getContext('2d')!
     const pixels = context.createImageData(3000, 2400)
@@ -56,10 +60,10 @@ it('resizes a pasted image over the limit and sends it', async () => {
     const data = new DataTransfer()
     data.items.add(new File([blob], 'big.png', { type: 'image/png' }))
     document
-      .querySelector('#app [data-ui="composer"] textarea')!
+      .querySelector(editorSelector)!
       .dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
     return blob.size
-  })
+  }, selector)
   expect(size).toBeGreaterThan(maxImageBytes)
   const note = page.locator('[data-ui="composer"] [data-ui="file-chip"][title^="Resized"]')
   await note.waitFor()
