@@ -46,7 +46,7 @@ function Incoming(props: { entry: EntryRecord; message: DeliveredMessage }) {
   const label = () => (reply() ? 'Reply' : 'Message')
   const expectation = () => (props.message.reply ? 'expects reply' : 'one-way')
   const state = () =>
-    props.message.stopped ? 'stopped by the user' : props.message.failed ? 'failed' : undefined
+    props.message.stopped ? 'ended without finishing' : props.message.failed ? 'failed' : undefined
   const failureClass = () => (state() === 'failed' ? 'text-destructive' : '')
   const delivery = () => {
     const via = props.message.delivery

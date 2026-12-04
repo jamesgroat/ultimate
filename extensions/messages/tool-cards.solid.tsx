@@ -161,7 +161,7 @@ export function BranchCall(props: CallProps) {
   const state = () => {
     if (id() === undefined) return 'starting'
     const status = message()?.state
-    if (status === 'stopped') return 'stopped by the user'
+    if (status === 'stopped') return 'ended without finishing'
     if (status === 'answered') return 'reported back'
     return status === 'failed' ? 'failed' : 'working'
   }

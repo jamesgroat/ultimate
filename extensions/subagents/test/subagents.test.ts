@@ -1222,7 +1222,7 @@ describe('turns without an answer', () => {
     await until(async () => (await reports(f.opened)).length === 2)
     expect((await reports(f.opened)).map((report) => report.model?.[0])).toMatchObject([
       {
-        content: `[subagent ${child.conversationId} failed: stopped by the user before it answered]`,
+        content: `[subagent ${child.conversationId} failed: ended without finishing]`,
       },
       {
         content: `[subagent ${child.conversationId} (scout) answered] Returned model: faux/faux-1\nChild: continue`,
@@ -1285,7 +1285,7 @@ describe('turns without an answer', () => {
         ),
       )
       expect(delivered.filter((report) => (report as { failed?: boolean }).failed)).toEqual([
-        expect.objectContaining({ body: 'Failed: stopped by the user before it answered' }),
+        expect.objectContaining({ body: 'Failed: ended without finishing' }),
       ])
     } finally {
       held.release()
@@ -1381,12 +1381,12 @@ describe('turns without an answer', () => {
     const stopped = {
       model: [
         {
-          content: `[subagent ${child.conversationId} failed: stopped by the user before it answered]\nIts last message:\nRead the code so far`,
+          content: `[subagent ${child.conversationId} failed: ended without finishing]\nIts last message:\nRead the code so far`,
         },
       ],
       data: {
         failed: true,
-        body: 'Failed: stopped by the user before it answered\n\nIts last message:\nRead the code so far',
+        body: 'Failed: ended without finishing\n\nIts last message:\nRead the code so far',
       },
     }
     expect((await reports(f.opened))[0]).toMatchObject(stopped)
@@ -1788,7 +1788,7 @@ describe('subagents', () => {
     expect(await submission.wait(context)).toMatchObject({ status: 'done' })
     // The person's Stop came before the parent's stop reached the run: it is reported, the newer run's answer is not.
     expect((await reports(resumed)).map((report) => report.data)).toMatchObject([
-      { failed: true, body: 'Failed: stopped by the user before it answered' },
+      { failed: true, body: 'Failed: ended without finishing' },
     ])
     expect(f.errors).toEqual([])
   })
