@@ -256,7 +256,7 @@ export function delivery(host: ExtensionHost) {
             ((settled.status === 'unanswered' && settled.reason === 'aborted') ||
               (model?.role === 'assistant' && model.stopReason === 'aborted'))
           const error = stopped
-            ? 'was stopped by the user before it answered'
+            ? 'ended without finishing'
             : failed
               ? `ended its turn without an answer (${settled.status === 'unanswered' ? settled.reason : settled.status})`
               : undefined

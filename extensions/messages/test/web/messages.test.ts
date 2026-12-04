@@ -423,6 +423,9 @@ describe('a sent message the log no longer holds', () => {
     expect(outgoingState(undefined, true, false)).toBeUndefined()
     expect(outgoingState(message, true, false)).toBe('awaiting your reply')
     expect(outgoingState({ ...message, reply: false }, true, false)).toBe('delivered')
+    expect(outgoingState({ ...message, state: 'stopped' }, true, false)).toBe(
+      'ended without finishing',
+    )
   })
 })
 

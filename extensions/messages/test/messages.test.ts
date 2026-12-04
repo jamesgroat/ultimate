@@ -895,6 +895,28 @@ async function branchOn(f: Awaited<ReturnType<typeof fixture>>, prompt: string) 
   const sent = async () => (await f.log())!.messages.filter((m) => m.from === id)
   return { id, branch: (await f.opened.harness.conversation(id, context))!, sent }
 }
+it('reports an aborted run without attributing the cancellation to the user', async () => {
+  const f = await fixture()
+  const id = await sendMessage(
+    f.host,
+    'user',
+    { to: String(f.recipient.id), text: 'HOLD' },
+    context,
+  )
+  await until(f.holding)
+  await f.recipient.abort(context)
+  await until(async () => (await f.log())!.messages.some((m) => m.re === id))
+  expect((await f.log())!.messages.find((m) => m.id === id)).toMatchObject({
+    state: 'stopped',
+    error: 'ended without finishing',
+  })
+  expect((await f.log())!.messages.find((m) => m.re === id)).toMatchObject({
+    to: 'user',
+    state: 'stopped',
+    text: 'ended without finishing',
+    error: 'ended without finishing',
+  })
+})
 // #1179859: a landing report sent with message beside remember did not end the run, and the final answer repeated it.
 it('ends the run with an ask beside other calls, and its text goes to the starter', async () => {
   const f = await fixture()

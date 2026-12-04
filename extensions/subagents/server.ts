@@ -172,7 +172,7 @@ const reportText = (id: ConversationId, agent: string, message: AssistantMessage
   hasCompletedTextAnswer(message)
     ? `[subagent ${id} (${agent}) answered] ${answerText(message)}`
     : `[subagent ${id} failed: ${unanswered(message)}]`
-const STOPPED = 'stopped by the user before it answered'
+const STOPPED = 'ended without finishing'
 async function lastWordsOfRun(tx: Tx, input: SubmissionRecord & { entry: EntryId }) {
   const failure = (await tx.doc(LiveDoc, input.conversationId)).runFailure
   const inputs = new Set<EntryId>([input.entry])
