@@ -24,6 +24,7 @@ import {
   AsleepAction,
   ChaptersAction,
   DismissAction,
+  InboxCountAction,
   LaterAction,
   ParkAction,
   PrepareAction,
@@ -36,7 +37,6 @@ import {
 import type { Ask, Prepared, RequestedEntry, Sleep, ToolStats } from './refs.ts'
 import { Next } from './next.ts'
 import { askWaits, busyElsewhere } from './types.shared.ts'
-import { DreamApi } from './api.ts'
 import {
   applySeed,
   buildSeed,
@@ -363,7 +363,20 @@ async function openAsk(tx: Tx) {
   return doc
 }
 
+async function inboxCount(host: ExtensionHost) {
+  const ask = (await host.harness().snapshot(Next, ROOT_CONVERSATION_ID, context))?.ask
+  const ultimate = (await host.harness().snapshot(Standing, ROOT_CONVERSATION_ID, context))
+    ?.ultimate
+  const othersRunning = host
+    .conversations()
+    .filter((item) => item.busy && item.id !== ultimate).length
+  return askWaits(ask, othersRunning, Date.now()) ? 1 : 0
+}
+
+export const pollActions = ['inboxCount']
+
 export const actions = {
+  inboxCount: implementAction(InboxCountAction, (_args, { host }) => inboxCount(host)),
   chapters: implementAction(ChaptersAction, async (_args, { host }) => {
     const { active, chapters } = await readChapters(host.home)
     return {
@@ -553,17 +566,6 @@ export default function dream(host: ExtensionHost) {
       const next = await tx.doc(Next, ROOT_CONVERSATION_ID)
       const dreamedPreparedOrAsking = !!next.dream || !!next.prepared || !!next.ask
       return dreamedPreparedOrAsking && !!(await builtInOf(tx, id))
-    },
-  })
-  host.implement(DreamApi, {
-    waiting: async (ctx) => {
-      const ask = (await host.harness().snapshot(Next, ROOT_CONVERSATION_ID, ctx))?.ask
-      const ultimate = (await host.harness().snapshot(Standing, ROOT_CONVERSATION_ID, ctx))
-        ?.ultimate
-      const othersRunning = host
-        .conversations()
-        .filter((item) => item.busy && item.id !== ultimate).length
-      return askWaits(ask, othersRunning, Date.now()) ? 1 : 0
     },
   })
   host.react('dream-branch', [Branched], (tx, event) =>

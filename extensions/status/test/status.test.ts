@@ -123,13 +123,33 @@ it('leaves out what an extension that is off owns', async () => {
   })
 })
 
-it("counts Dream's open ask as waiting, as the Inbox tab does", async () => {
-  const withAsk = host()
-  withAsk.want = ((api: { name: string }) =>
-    api.name === 'dream' ? { waiting: async () => 1 } : services[api.name]) as ExtensionHost['want']
-  const result = await status(withAsk, 0, 1000, signal)
+it('counts what every enabled extension adds to the Inbox as waiting, as the Inbox tab does', async () => {
+  const project = host()
+  const extension = (name: string, enabled = true) => ({
+    name,
+    source: 'project' as const,
+    layer: 'project' as const,
+    enabled,
+    path: `/${name}`,
+    actions: ['inboxCount'],
+    events: [],
+    facets: { server: true, web: true },
+  })
+  project.extensions = () => [
+    extension('dream'),
+    extension('notices'),
+    extension('broken'),
+    extension('off', false),
+  ]
+  const answers: Record<string, unknown> = { dream: 1, notices: 2, broken: -3, off: 5 }
+  const invoke = vi.fn<ExtensionHost['invoke']>(async (name) => answers[name])
+  project.invoke = invoke
+  const result = await status(project, 0, 1000, signal)
   expect(result.questions.count).toBe(2)
-  expect(result.waiting).toBe(3)
+  expect(result.waiting).toBe(5)
+  expect(invoke).not.toHaveBeenCalledWith('off', 'inboxCount', {}, signal)
+  invoke.mockRejectedValue(new Error('down'))
+  expect((await status(project, 0, 1000, signal)).waiting).toBe(2)
 })
 
 it('includes optional progress from a project extension and leaves it out otherwise', async () => {

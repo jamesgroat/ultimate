@@ -6,6 +6,7 @@ Health owns the durable root document `health.outages`. Billing, authentication 
 open one native Inbox item per provider. Repeated failures update that episode without changing its age or key;
 a real successful call removes it. No notice posting or repeated messages are involved. The document survives
 restarts and contains only the provider, failure class, timestamps and an optional reset time, never raw errors.
+`inboxCount {}` answers the number of open episodes, for status's `waiting`.
 `HealthApi.report` accepts sanitised service outcomes; classifier native and service calls report through it,
 without changing classifier pause, retry-header or Judge behaviour. Reports also record the sanitised health
 sample and announce aggregate state changes, so `providers()` and `health.changed` see service outcomes too. Ordinary transient rate limits do not open an episode.
