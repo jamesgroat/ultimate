@@ -150,6 +150,17 @@ it('counts what every enabled extension adds to the Inbox as waiting, as the Inb
   expect(invoke).not.toHaveBeenCalledWith('off', 'inboxCount', {}, signal)
   invoke.mockRejectedValue(new Error('down'))
   expect((await status(project, 0, 1000, signal)).waiting).toBe(2)
+  vi.useFakeTimers()
+  try {
+    invoke.mockImplementation(async (name) =>
+      name === 'dream' ? new Promise<never>(() => {}) : answers[name],
+    )
+    const stalled = status(project, 0, 1000, signal)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect((await stalled).waiting).toBe(4)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('includes optional progress from a project extension and leaves it out otherwise', async () => {

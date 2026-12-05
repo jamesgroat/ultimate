@@ -4,6 +4,7 @@ import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable'
 import type { ConversationId } from '@earendil-works/pi-durable'
 import { implementAction } from '../../lib/actions.ts'
 import { meansNone } from '../../lib/errors.shared.ts'
+import { within } from '../../lib/timers.shared.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { ConversationsApi } from '../conversations/api.ts'
 import { HealthApi } from '../health/api.ts'
@@ -16,6 +17,7 @@ import { StatusAction } from './refs.ts'
 import type { Status } from './refs.ts'
 
 const DAY = 24 * 60 * 60_000
+const INBOX_COUNT_TIMEOUT_MS = 1_000
 
 async function projectProgress(host: ExtensionHost, signal: AbortSignal) {
   for (const extension of host.extensions()) {
@@ -54,7 +56,14 @@ async function inboxCounts(host: ExtensionHost, signal: AbortSignal) {
           extension.enabled &&
           extension.actions.includes('inboxCount'),
       )
-      .map((extension) => host.invoke(extension.name, 'inboxCount', {}, signal).catch(meansNone)),
+      .map((extension) =>
+        within(
+          INBOX_COUNT_TIMEOUT_MS,
+          host.invoke(extension.name, 'inboxCount', {}, signal),
+          () => new Error(`${extension.name} inboxCount timed out`),
+          signal,
+        ).catch(meansNone),
+      ),
   )
   return counts.reduce<number>(
     (sum, value) =>
