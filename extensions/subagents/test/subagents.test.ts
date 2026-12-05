@@ -995,7 +995,10 @@ function gate() {
   })
   return { promise, release }
 }
-async function gatedFixture(reportGate?: { promise: Promise<void>; entered: boolean }) {
+async function gatedFixture(
+  reportGate?: { promise: Promise<void>; entered: boolean },
+  respond?: Parameters<typeof fixture>[3],
+) {
   const childGate = gate()
   const parentGate = gate()
   const holding = new Set<number>()
@@ -1024,6 +1027,7 @@ async function gatedFixture(reportGate?: { promise: Promise<void>; entered: bool
       requests.push(request)
     },
     reportGate,
+    respond,
   )
   return { ...f, childGate, parentGate, holding, requests }
 }
@@ -1601,19 +1605,26 @@ describe('subagents', () => {
     f.childGate.release()
     await f.opened.harness.waitForIdle(context)
 
-    const g = await gatedFixture()
+    const startCallText = 'CALL {"action":"start","agent":"scout","task":"HOLD"}'
+    let queuedDuringTurn = false
+    const g = await gatedFixture(undefined, (transcript) => {
+      const last = transcript.messages.at(-1)
+      if (queuedDuringTurn || last?.role !== 'user' || last.content !== startCallText)
+        return undefined
+      queuedDuringTurn = true
+      // Every queued steer lands at one boundary, so this one is queued during the turn that starts the child.
+      return g.opened.root
+        .submit({ type: 'input', content: 'already queued', whenBusy: 'steer' }, context)
+        .then(() =>
+          fauxAssistantMessage([fauxToolCall('subagent', JSON.parse(startCallText.slice(5)))], {
+            stopReason: 'toolUse',
+          }),
+        )
+    })
     await g.opened.root.submit({ type: 'input', content: 'HOLD' }, context)
     await until(async () => g.holding.has(1))
     const start = await g.opened.root.submit(
-      {
-        type: 'input',
-        content: 'CALL {"action":"start","agent":"scout","task":"HOLD"}',
-        whenBusy: 'steer',
-      },
-      context,
-    )
-    await g.opened.root.submit(
-      { type: 'input', content: 'already queued', whenBusy: 'steer' },
+      { type: 'input', content: startCallText, whenBusy: 'steer' },
       context,
     )
     g.parentGate.release()
@@ -2707,6 +2718,8 @@ describe('subagents', () => {
     })
     let parentHolding = false
     let childHolding = false
+    let waitCall: string | undefined
+    let reportQueued = false
     const { opened } = await fixture(
       defineExtension({
         name: 'hold',
@@ -2728,27 +2741,32 @@ describe('subagents', () => {
           }),
         ],
       }),
+      undefined,
+      undefined,
+      (transcript) => {
+        const last = transcript.messages.at(-1)
+        if (reportQueued || last?.role !== 'user' || last.content !== waitCall) return undefined
+        reportQueued = true
+        // The report is queued during the turn that calls wait, so wait finds it in the inbox.
+        releaseChild()
+        return until(
+          async () =>
+            (await opened.harness.snapshot(InboxDoc, opened.root.id, context))?.items.length === 1,
+        ).then(() =>
+          fauxAssistantMessage([fauxToolCall('subagent', JSON.parse(waitCall!.slice(5)))], {
+            stopReason: 'toolUse',
+          }),
+        )
+      },
     )
     try {
       await call(opened, { action: 'start', agent: 'scout', task: 'HOLD', background: true })
       const [child] = await children(opened)
+      waitCall = `CALL ${JSON.stringify({ action: 'wait', id: child.conversationId })}`
       await until(async () => childHolding)
       await opened.root.submit({ type: 'input', content: 'HOLD' }, context)
       await until(async () => parentHolding)
-      // One steer is placed per boundary, so the report stays queued while the parent waits.
-      await opened.root.submit(
-        {
-          type: 'input',
-          content: `CALL ${JSON.stringify({ action: 'wait', id: child.conversationId })}`,
-          whenBusy: 'steer',
-        },
-        context,
-      )
-      releaseChild()
-      await until(
-        async () =>
-          (await opened.harness.snapshot(InboxDoc, opened.root.id, context))?.items.length === 2,
-      )
+      await opened.root.submit({ type: 'input', content: waitCall, whenBusy: 'steer' }, context)
       releaseParent()
       await opened.root.waitForIdle(context)
       const view = await opened.root.context(context)
