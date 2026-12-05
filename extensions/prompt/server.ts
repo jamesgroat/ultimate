@@ -342,7 +342,8 @@ export default function prompt(host: ExtensionHost) {
 - Be concise and direct. Surface the risks and tradeoffs that matter, and recommend one option instead of listing them all. Use normal word spacing, short paragraphs and headings, and readable identifiers in replies, briefs, handoffs, notes and memories. Keep identifiers and paths distinct from prose. Shorten by removing repetition, never by concatenating words.`
           : `- Understand before you change: read the relevant code and run it; ground every claim in files, command output or tests.
 - Keep it simple: reuse what exists and write the least code the task needs; no speculative abstractions, shims or fallbacks.
-- Never claim what you have not verified: when a check fails or you skipped something, say so.`,
+- Never claim what you have not verified: when a check fails or you skipped something, say so.
+- Use normal word spacing in replies, briefs, notes and messages. Shorten by cutting repetition, never by joining words or numbers.`,
       ),
       section('self_awareness', (input) => {
         const tools = input.agent.tools ?? []
