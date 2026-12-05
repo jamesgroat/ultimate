@@ -39,14 +39,15 @@ function statsOf(answer: unknown): Stats {
     busy?: unknown
     idle?: unknown
     waiting?: unknown
+    questions?: { count?: unknown }
     failures?: unknown
     providers?: unknown
     head?: { behind?: unknown }
     extensions?: unknown
   }
   const busy = count(status.busy)
-  const waiting = count(status.waiting)
-  if (busy === undefined || waiting === undefined) return { unavailable: true }
+  if (busy === undefined) return { unavailable: true }
+  const waiting = count(status.waiting) ?? count(status.questions?.count) ?? 0
   const idle = count(status.idle)
   const behind = count(status.head?.behind)
   const failingProviders = Array.isArray(status.providers)
@@ -56,7 +57,7 @@ function statsOf(answer: unknown): Stats {
     : undefined
   return {
     busy,
-    ...(waiting !== undefined && { waiting }),
+    waiting,
     ...(idle !== undefined && { idle }),
     ...(Array.isArray(status.failures) && { failed: status.failures.length }),
     ...(failingProviders && { failingProviders }),
