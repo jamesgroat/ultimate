@@ -45,7 +45,7 @@ Beyond the tests, these paths were seen working in real use:
   (use `note`) and the lander are refused; an unknown standing name lists the valid ones, and an id from a closed
   chapter names that chapter and the `subagents` `continue` action that reaches it.
 - **Delivery.** An idle recipient wakes. A busy one gets a follow-up after its current run, or steering with
-  `steer: true` (the default for @ultimate's messages and a parent's to its own subagent, as with `subagent message`). A message to a concluded conversation resumes it.
+  `steer: true` (the default for @ultimate's messages and a parent's to its own subagent, as with `subagent message`). A message to a concluded conversation resumes it. Every queued steer lands together at the next tool round, so a correction queued behind an instruction reaches the model before it acts on the instruction.
 - **Answers.** A message between agents is one-way: no answer comes back from it. `reply: false` is accepted and
   changes nothing; `reply: true` is refused with an error that names the one-way way (send, end the turn, and the
   answer arrives as a message from the recipient, or as its report when the sender started it). A parent's message to its

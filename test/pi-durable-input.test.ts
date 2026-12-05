@@ -778,3 +778,56 @@ it('records the thinking level each request asked for on its response', async ()
     await f.close()
   }
 })
+
+it('places every queued steer at one tool round, so a retraction precedes acting on the instruction', async () => {
+  const home = await temp()
+  const prepared = await prepareHarness({
+    ultimateRoot: home,
+    userHome: home,
+    home,
+    faux: fauxProvider(),
+  })
+  const gate = Promise.withResolvers<void>()
+  let held = false
+  const userTexts = (messages: readonly { role: string; content: unknown }[]) =>
+    messages.flatMap((message) => (message.role === 'user' ? [String(message.content)] : []))
+  const act = (input: { messages: readonly { role: string; content: unknown }[] }) => {
+    const seen = userTexts(input.messages)
+    return seen.includes('instruction') && !seen.includes('retraction')
+      ? fauxAssistantMessage([fauxToolCall('branch', { prompt: 'instruction' })], {
+          stopReason: 'toolUse',
+        })
+      : fauxAssistantMessage('held')
+  }
+  prepared.faux!.setResponses([
+    async () => {
+      held = true
+      await gate.promise
+      return fauxAssistantMessage([fauxToolCall('unknown', {})], { stopReason: 'toolUse' })
+    },
+    act,
+    act,
+    act,
+  ])
+  const f = await prepared.open()
+  try {
+    const first = await f.root.submit({ type: 'input', content: 'first' }, context)
+    await until(() => held)
+    const steers = []
+    for (const content of ['instruction', 'unrelated', 'retraction'])
+      steers.push(await f.root.submit({ type: 'input', content, whenBusy: 'steer' }, context))
+    gate.resolve()
+    await Promise.all([first, ...steers].map((submission) => submission.wait(context)))
+    const messages = (await f.root.context(context)).messages
+    const branched = messages.some(
+      (message) =>
+        message.role === 'assistant' &&
+        message.content.some((part) => part.type === 'toolCall' && part.name === 'branch'),
+    )
+    expect(branched).toBe(false)
+    expect(userTexts(messages)).toEqual(['first', 'instruction', 'unrelated', 'retraction'])
+  } finally {
+    gate.resolve()
+    await f.close()
+  }
+})
