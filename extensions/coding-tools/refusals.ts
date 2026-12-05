@@ -182,7 +182,7 @@ function commandRefusal(
   if (name === 'sleep' && !flags.interruptible && !flags.background) {
     const total = args.reduce((sum, arg) => sum + (seconds(arg) ?? 0), 0)
     if (total > longestPoll)
-      return `A sleep of ${total} s blocks steering for that long. To wait or poll, pass \`interruptible: true\` and sleep at most ${longestPoll} s per check; for a long-running process, start it with \`background: true\` and end your turn: its exit wakes you.`
+      return `A sleep of ${total} s blocks steering for that long. To wait or poll, pass \`interruptible: true\` and sleep at most ${longestPoll} s per check; for a long-running process, start it with \`background: true\` and \`continue: true\` and end your turn: its exit wakes you.`
   }
   const words = command.args.slice(command.args.length - args.length)
   const operands = !secretReaders.has(name)
@@ -262,7 +262,7 @@ export function bashRefusal(
   if (last?.background)
     return flags.background
       ? 'With `background: true`, leave out the trailing `&`: the shell would exit at once, and its process group would be stopped with the command in it.'
-      : 'A command ending in `&` leaves a process no one stops or hears from. Pass `background: true` instead: it starts the command in its own process group, returns its log and kill command, and wakes you when it ends.'
+      : 'A command ending in `&` leaves a process no one stops or hears from. Pass `background: true` instead: it starts the command in its own process group, returns its log and kill command, and reports its exit with your next input; add `continue: true` to be woken when it ends.'
   for (const statement of script.commands) {
     const found = nodeRefusal(statement, flags, homes)
     if (found) return found
