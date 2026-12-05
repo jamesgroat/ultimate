@@ -1,6 +1,14 @@
 import type { ConversationId } from '@earendil-works/pi-durable'
 import { createMemo, createRoot, createSignal, type Accessor } from 'solid-js'
-import { ROOT, useAction, useConversationSummary, useDocOf, useUiState } from '@/sdk/solid'
+import {
+  ROOT,
+  useAction,
+  useConversations,
+  useConversationSummary,
+  useDocOf,
+  useUiState,
+} from '@/sdk/solid'
+import { outgrown } from '@/sdk/store.ts'
 import { StandingDoc } from '../subagents/refs.ts'
 import { SideChatSessionDoc, StatusAction } from './refs.ts'
 import { sourceName } from './side.web.ts'
@@ -32,7 +40,12 @@ export function useForkable(source: Accessor<ConversationId | undefined>) {
 
 export function useSideSource(override?: Accessor<ConversationId | undefined>) {
   const [stored] = useUiState<number | null>(SOURCE_KEY, null)
-  return createMemo(() => override?.() ?? (stored() as ConversationId | null) ?? standingSource())
+  const conversations = useConversations()
+  return createMemo(() => {
+    const kept = stored() as ConversationId | null
+    const live = kept !== null && !outgrown(conversations(), kept) ? kept : undefined
+    return override?.() ?? live ?? standingSource()
+  })
 }
 
 export function useSideSession(source: Accessor<ConversationId | undefined>) {
