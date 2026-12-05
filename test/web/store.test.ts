@@ -454,6 +454,30 @@ describe('web replica store', () => {
     store.stop()
   })
 
+  it('drops a stored conversation the list has outgrown, before anything reads it', async () => {
+    const { store, server, latest, onFallback } = setup()
+    const source = latest()
+    source.open()
+    const summary = (id: number) => ({ id, cwd: '/' }) as ServerEvents['conversations'][number]
+    const deleted = 692533 as ConversationId
+    store.show(deleted)
+    await tick()
+    source.send('conversations', [summary(1), summary(714358)])
+    expect(store.getState()).toMatchObject({ requested: undefined, missing: deleted })
+    expect(onFallback).toHaveBeenCalledOnce()
+    await tick()
+    expect(server.of(deleted, true)).toBeUndefined()
+
+    store.show(deleted)
+    expect(store.getState()).toMatchObject({ requested: undefined, missing: deleted })
+    expect(onFallback).toHaveBeenCalledTimes(2)
+
+    const newer = 800000 as ConversationId
+    store.show(newer)
+    expect(store.getState().requested).toBe(newer)
+    store.stop()
+  })
+
   it('falls back to the root when the open conversation disappears during reconnect', async () => {
     const { store, server, latest, onFallback, fetch } = setup(1000)
     const id = 7 as ConversationId

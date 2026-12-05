@@ -275,6 +275,7 @@ export function createStore(options: StoreOptions = {}) {
           conversations.length === state.conversations.length &&
           conversations.every((summary, index) => summary === state.conversations[index])
         if (!unchanged) set({ conversations })
+        dropShownIfGone()
         break
       }
       case 'conversationsOps':
@@ -284,6 +285,7 @@ export function createStore(options: StoreOptions = {}) {
             data as ServerEvents['conversationsOps'],
           ),
         })
+        dropShownIfGone()
         break
       case 'tasksOps':
         if (state.tasks)
@@ -627,18 +629,25 @@ export function createStore(options: StoreOptions = {}) {
       } else scheduleReconcile()
       return
     }
-    const requested = state.requested
-    if (status === 404 && requested !== undefined && key === `${shownKey()}:view`) {
-      retireShownUntilReconcile()
-      recentViewsWithRawSnapshots.delete(requested)
-      set({ requested: undefined, missing: requested, view: undefined, restored: false, docs: {} })
-      options.onFallback?.()
-      reconcile()
-    } else
+    if (status === 404 && state.requested !== undefined && key === `${shownKey()}:view`)
+      fallBackFromShown()
+    else
       cancelResubscribe ??= retryAfter(options.retryMs ?? 1000, () => {
         cancelResubscribe = undefined
         reconcile()
       })
+  }
+  function fallBackFromShown() {
+    const requested = state.requested!
+    retireShownUntilReconcile()
+    recentViewsWithRawSnapshots.delete(requested)
+    set({ requested: undefined, missing: requested, view: undefined, restored: false, docs: {} })
+    options.onFallback?.()
+    reconcile()
+  }
+  function dropShownIfGone() {
+    if (state.requested !== undefined && outgrown(state.conversations, state.requested))
+      fallBackFromShown()
   }
   function forgetStream() {
     streamId = undefined
@@ -824,6 +833,14 @@ export function createStore(options: StoreOptions = {}) {
 
     show(id: ConversationId | undefined) {
       if (id === state.requested) return
+      if (id !== undefined && outgrown(state.conversations, id)) {
+        if (state.requested !== undefined) fallBackFromShown()
+        else {
+          set({ missing: id })
+          options.onFallback?.()
+        }
+        return
+      }
       retireShownUntilReconcile()
       const kept = id === undefined ? undefined : recentViewsWithRawSnapshots.get(id)?.view
       set({
@@ -899,3 +916,12 @@ export function createStore(options: StoreOptions = {}) {
   }
 }
 export type Store = ReturnType<typeof createStore>
+
+export function outgrown(conversations: readonly ConversationSummary[], id: ConversationId) {
+  let newest = 0
+  for (const summary of conversations) {
+    if (summary.id === id) return false
+    newest = Math.max(newest, summary.id)
+  }
+  return id < newest
+}
