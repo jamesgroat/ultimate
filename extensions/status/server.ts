@@ -6,7 +6,6 @@ import { implementAction } from '../../lib/actions.ts'
 import { meansNone } from '../../lib/errors.shared.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
 import { ConversationsApi } from '../conversations/api.ts'
-import { DreamApi } from '../dream/api.ts'
 import { HealthApi } from '../health/api.ts'
 import { Branch } from '../lineage/api.ts'
 import { MessagesApi } from '../messages/api.ts'
@@ -43,6 +42,25 @@ async function projectProgress(host: ExtensionHost, signal: AbortSignal) {
       return { label, index, total }
   }
   return undefined
+}
+
+async function inboxCounts(host: ExtensionHost, signal: AbortSignal) {
+  const counts = await Promise.all(
+    host
+      .extensions()
+      .filter(
+        (extension) =>
+          extension.name !== 'status' &&
+          extension.enabled &&
+          extension.actions.includes('inboxCount'),
+      )
+      .map((extension) => host.invoke(extension.name, 'inboxCount', {}, signal).catch(meansNone)),
+  )
+  return counts.reduce<number>(
+    (sum, value) =>
+      sum + (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : 0),
+    0,
+  )
 }
 
 async function agentCounts(
@@ -97,15 +115,14 @@ export async function status(
   const update = host.want(UpdateApi)
   const watchdog = host.want(WatchdogApi)
   const health = host.want(HealthApi)
-  const dream = host.want(DreamApi)
   const updateState = update?.state().catch(meansNone)
   const conversations = host.conversations()
-  const [clone, failures, providers, open, dreamWaiting, progress, counts] = await Promise.all([
+  const [clone, failures, providers, open, provided, progress, counts] = await Promise.all([
     updateState,
     watchdog?.failures(since),
     health?.providers(),
     host.need(MessagesApi).openQuestions(context),
-    dream?.waiting(context) ?? 0,
+    inboxCounts(host, signal),
     projectProgress(host, signal),
     host
       .need(ConversationsApi)
@@ -158,7 +175,7 @@ export async function status(
           }
         : {}),
     },
-    waiting: open.length + dreamWaiting,
+    waiting: open.length + provided,
     ...counts,
     extensions: host.extensions().map(({ name, source, enabled, server }) => ({
       name,
@@ -176,7 +193,6 @@ export default function statusExtension(host: ExtensionHost) {
   host.want(UpdateApi)
   host.want(WatchdogApi)
   host.want(HealthApi)
-  host.want(DreamApi)
   return defineExtension({ name: 'status' })
 }
 

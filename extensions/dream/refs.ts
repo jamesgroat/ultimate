@@ -83,6 +83,8 @@ export const LaterAction = actionRef<{ until: number } | { idle: true }, Ask['sn
   'dream',
   'later',
 )
+/** No arguments: how many Inbox items dream shows now, 1 while its ask is open and not snoozed, else 0; status counts it. */
+export const InboxCountAction = actionRef<null, number>('dream', 'inboxCount')
 /** No arguments: close the open ask without dreaming. User-only. */
 export const SkipAction = actionRef<null, { skipped: true }>('dream', 'skip')
 /** No arguments: the user pressed Fall asleep after the dream; @ultimate is asked to prepare the chapter. User-only. */

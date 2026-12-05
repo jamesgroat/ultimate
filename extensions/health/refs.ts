@@ -1,5 +1,5 @@
 /** Health in the browser: this machine's model provider health, which the status line warns about. Browser-safe. */
-import { docRef } from '../../shared/extension-api.ts'
+import { actionRef, docRef } from '../../shared/extension-api.ts'
 import { defineEvent } from '../../shared/events.ts'
 
 /** An actionable provider outage, updated in place until a real call succeeds. */
@@ -14,6 +14,8 @@ export type Outage = {
 export type Outages = { providers: Record<string, Outage> }
 /** Persisted native Inbox episodes. */
 export const OutagesDoc = docRef<Outages>('health.outages')
+/** No arguments: how many provider outages the Inbox shows now; status counts it. */
+export const InboxCountAction = actionRef<null, number>('health', 'inboxCount')
 
 /** One provider's health on this machine. */
 export interface ProviderHealth {

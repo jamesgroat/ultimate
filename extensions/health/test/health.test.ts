@@ -2,7 +2,7 @@ import { fauxProvider } from '@earendil-works/pi-ai/providers/faux'
 import { readFile, writeFile } from 'node:fs/promises'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { afterEach, expect, it } from 'vitest'
-import healthExtension, { announce, responseEntry } from '../server.ts'
+import healthExtension, { actions, announce, responseEntry } from '../server.ts'
 import { HealthApi } from '../api.ts'
 import { actions as models } from '../../models/server.ts'
 import type { ActionContext } from '../../../server/actions.ts'
@@ -415,6 +415,14 @@ it("Ultimate's logout resets the provider's health through models.login-changed"
       { provider: 'anthropic', state: 'ok' },
     ])
     expect(await events.eventLog.recent({ events: [HealthChanged] })).toHaveLength(4)
+    // Each open outage episode is one Inbox item, so status counts it as waiting until a call succeeds.
+    const health = host.need(HealthApi)
+    const inboxCount = () => actions.inboxCount(null, { host } as ActionContext)
+    expect(await inboxCount()).toBe(0)
+    await health.report({ provider: 'anthropic', ok: false, failure: 'billing' })
+    expect(await inboxCount()).toBe(1)
+    await health.report({ provider: 'anthropic', ok: true })
+    expect(await inboxCount()).toBe(0)
   } finally {
     await opened.close()
   }

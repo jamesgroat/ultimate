@@ -17,7 +17,8 @@ import { reportFailure, updateOutage } from './episodes.ts'
 import { HealthApi } from './api.ts'
 import { LoginChanged } from '../models/api.ts'
 import type { Flip, HealthEntry } from './store.ts'
-import { Changed } from './refs.ts'
+import { Changed, InboxCountAction } from './refs.ts'
+import { implementAction } from '../../lib/actions.ts'
 import { AutomationsApi } from '../automations/api.ts'
 
 export function responseEntry(message: AssistantMessage, now: number): HealthEntry | undefined {
@@ -68,6 +69,18 @@ export const OutagesState = defineDoc<Outages>({
   checkpointWhen: checkpointEvery(100),
 })
 export const docs = [OutagesState]
+export const pollActions = ['inboxCount']
+
+export const actions = {
+  inboxCount: implementAction(
+    InboxCountAction,
+    async (_args, { host }) =>
+      Object.keys(
+        (await host.harness().snapshot(OutagesState, ROOT_CONVERSATION_ID, context))?.providers ??
+          {},
+      ).length,
+  ),
+}
 
 export default function health(host: ExtensionHost) {
   const announceHealthFlip = (flips: Flip[]) => announce(host, flips)

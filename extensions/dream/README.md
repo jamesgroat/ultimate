@@ -44,7 +44,7 @@ the handoff is parked, with **Start dreaming now**, **Later** (user-only `later`
 conversation but @ultimate's is busy, `{ until }` until then: in 2 h, tomorrow 9:00) and **Skip this time** (user-only
 `skip` closes it). `start` stays callable by @ultimate, which presses it in the user's place only during a hands-off
 goal, as DREAM.md says; its `dream.requested` entry then says so (`agent`). A dream branch marked as the dream closes
-the ask too.
+the ask too. `inboxCount {}` answers 1 while the ask shows in the Inbox, else 0, for status's `waiting`.
 
 A chapter asks once: while an ask is open, and after a dream branch was marked or a chapter prepared
 (`dream.next.dream` or `prepared`), dream holds both through the `automations.hold` extension point, so a crossing
