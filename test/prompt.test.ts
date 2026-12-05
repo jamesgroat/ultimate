@@ -32,7 +32,7 @@ it('renders only enabled guidance, lists off building blocks, and adds self guid
     home: join(home, 'state'),
   })
   try {
-    async function render(cwd = projectRoot, useEnv = true) {
+    async function render(cwd = projectRoot, useEnv = true, conversationId = server.root.id) {
       const agent = await server.root.agent(context)
       const sections: Record<string, string> = {}
       for (const extension of server.host.registry.snapshot().installed()) {
@@ -40,7 +40,7 @@ it('renders only enabled guidance, lists off building blocks, and adds self guid
         for (const section of extension.sections ?? []) {
           const value = await section.render(
             {
-              conversationId: server.root.id,
+              conversationId,
               agent: { ...agent, cwd },
               env: useEnv ? { cwd } : undefined,
               read: server.harness,
@@ -110,6 +110,17 @@ it('renders only enabled guidance, lists off building blocks, and adds self guid
     }, context)
     expect((await render(checkout)).project_context).toBe(
       `Project instructions, to read when your task needs them: ${join(home, '.ultimate/AGENTS.md')}, ${join(checkout, 'AGENTS.md')}`,
+    )
+
+    const child = await server.harness.commit(async (tx) => {
+      const { id } = await tx.createConversation({ ownership: { kind: 'ownerless' } })
+      ;(await tx.doc(Profile, id)).definition = 'watcher'
+      return id
+    }, context)
+    const { identity, principles } = await render(projectRoot, true, child)
+    expect(identity).toContain('report back to it')
+    expect(principles).toContain(
+      'Use normal word spacing in replies, briefs, notes and messages. Shorten by cutting repetition, never by joining words or numbers.',
     )
   } finally {
     await server.close()
