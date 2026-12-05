@@ -64,7 +64,7 @@ async function background(
   )
   const pgid = Number(/process group (\d+)/.exec(text)![1])
   started.push(pgid)
-  return { pgid, log: /Output: ([^\\]+)/.exec(text)![1] }
+  return { pgid, log: /Output: ([^\\]+)/.exec(text)![1], receipt: text }
 }
 
 const create = async (server: Server) =>
@@ -90,11 +90,13 @@ it('tells the conversation once, with its exit code and log tail, when a backgro
   const server = await boot()
   const id = await create(server)
   const go = join(directory, 'go')
-  await background(
+  const { receipt } = await background(
     server,
     id,
     `until [ -e '${go}' ]; do sleep 0.05; done; seq 1 30; echo failing >&2; exit 3`,
   )
+  expect(receipt).toContain('arrive as a note with your next input and wake nobody')
+  expect(receipt).not.toContain('its exit wakes you')
   const calls = server.host.faux!.state.callCount
   await writeFile(go, '')
   const handle = (await server.harness.conversation(id, context))!
@@ -121,12 +123,13 @@ it('wakes an idle owner once to follow up on an opted-in command with its outcom
   const id = await create(server)
   const go = join(directory, 'go')
   const followed = join(directory, 'followed')
-  await background(
+  const { receipt } = await background(
     server,
     id,
     `until [ -e '${go}' ]; do sleep 0.05; done; echo scored; exit 3`,
     true,
   )
+  expect(receipt).toContain('end your turn, its exit wakes you')
   server.host.faux!.setResponses([
     fauxAssistantMessage([fauxToolCall('bash', { command: `echo followed > '${followed}'` })], {
       stopReason: 'toolUse',
