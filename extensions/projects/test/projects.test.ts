@@ -275,6 +275,42 @@ it('lists running projects and this one, with their own counts, another instance
   }
 })
 
+it('counts an older peer’s open questions as waiting when its status has no waiting', async () => {
+  const results: Record<string, unknown> = {
+    '/old': { busy: 0, questions: { count: 1 } },
+    '/both': { busy: 0, waiting: 2, questions: { count: 1 } },
+    '/neither': { busy: 0 },
+  }
+  const peers = createServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json')
+    response.end(
+      JSON.stringify({
+        result: results[new URL(request.url ?? '/', 'http://x').pathname.replace(/\/api\/.*$/, '')],
+      }),
+    )
+  })
+  await new Promise<void>((done) => peers.listen(0, '127.0.0.1', done))
+  const base = `http://127.0.0.1:${(peers.address() as AddressInfo).port}`
+  const host = createTestExtensionHost({
+    userHome: await temp('ultimate-projects-'),
+    projects: async () => [
+      { name: 'old', current: false, running: { pid: 1, url: `${base}/old` } },
+      { name: 'both', current: false, running: { pid: 2, url: `${base}/both` } },
+      { name: 'neither', current: false, running: { pid: 3, url: `${base}/neither` } },
+    ],
+    system: () => ({ process: { url: 'http://127.0.0.1:4747' } }),
+  })
+  try {
+    expect(await list(host, new AbortController().signal)).toEqual([
+      { name: 'old', url: `${base}/old`, current: false, busy: 0, waiting: 1 },
+      { name: 'both', url: `${base}/both`, current: false, busy: 0, waiting: 2 },
+      { name: 'neither', url: `${base}/neither`, current: false, busy: 0, waiting: 0 },
+    ])
+  } finally {
+    peers.close()
+  }
+})
+
 function remoteHost(userHome: string) {
   return createTestExtensionHost({
     userHome,
