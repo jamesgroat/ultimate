@@ -128,7 +128,9 @@ Under the outgoing `ask` card in the asker's transcript, and under the selected 
 at a time; the others fold to a line with their answer (`1b drop them`) or "not answered". Kinds: `choice`, `multi`,
 `confirm` (Yes/No), `scale` and `text`; options offer "Something else…", and an option's Markdown `preview` shows beside
 it. Recommended options carry a "my pick" chip and start chosen. A note field goes after the answer lines, or alone
-("Send note"). Sending locks the card and turns Send into **Undo** for 3 s; holding Send for 1 s sends at once.
+("Send note"). Sending locks the card and turns Send into **Undo** for 3 s. A partial answer waits 8 s instead;
+the card, its unanswered count and Undo turn amber. Clicking or tapping anywhere on a pending card undoes it,
+preserving the picks and note. Holding Send for 1 s still sends at once.
 Dismiss closes the message without an answer; beside it the `messages.card-actions` point (`CardActions`) takes another
 extension's control. A message without questions gets a one-line answer field.
 On desktop, 1–9 or an option's letter (`y`/`n` for Yes/No, `o` for Something else) chooses, ↑/↓ moves, Enter goes to
